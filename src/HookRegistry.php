@@ -35,7 +35,7 @@ class HookRegistry {
 	/**
 	 * Invalidate the glossary cache on store update.
 	 *
-	 * @since 7.0.2
+	 * @since 7.1.0
 	 *
 	 * @param mixed $store
 	 * @param mixed $semanticData

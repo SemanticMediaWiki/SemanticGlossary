@@ -1,14 +1,15 @@
 This file contains the RELEASE-NOTES of the Semantic Glossary (a.k.a. SG) extension.
 
-### 7.0.2
+### 7.1.0
 
-* Fixed the Lingo backend delivering no glossary terms when it was given new search terms after an earlier run
-* Fixed the glossary cache never being read, so the values of every matching glossary entry were looked up again on each request
-* Fixed glossary terms being skipped when the glossary was queried again, and queries of search term batches being skipped when the terms of two batches added up to the same text
-* Greatly sped up finding the glossary terms of a page: instead of one query per few words of the page, the terms of the glossary are read at once and only those starting with a word of the page are looked up, and what is found is kept in the glossary cache until the terms change ([#87](https://github.com/SemanticMediaWiki/SemanticGlossary/issues/87))
+Released on November 28, 2026.
+
+* Greatly sped up finding the glossary terms of a page. Instead of one query for every few words of the page, the terms of the glossary are read at once and only the ones that can occur on the page are looked up, and the result is kept in the glossary cache until a term changes. In our measurements a page of 3,000 words took 7 to 14 seconds before and takes a fraction of a second now, and milliseconds once cached ([#87](https://github.com/SemanticMediaWiki/SemanticGlossary/issues/87))
 * Fixed glossary terms of one or two characters, e.g. abbreviations, never being found
-* Cleaned up what static analysis found: the maintenance script used arguments of the Semantic MediaWiki query that no longer exist, and some types were wrong
-* Replaced the comparison of the old and the new data on every update by the changes that Semantic MediaWiki reports after the update, and purge the glossary cache once the update is committed ([#11](https://github.com/SemanticMediaWiki/SemanticGlossary/issues/11))
+* Fixed the glossary cache never being read, so the values of every matching glossary entry were looked up again on each request
+* Fixed glossary terms being skipped when the glossary was looked up again in the same run, and some words of a page not being looked up at all when the words of two groups added up to the same text
+* Fixed the Lingo backend delivering no glossary terms when it was given new search terms after an earlier run
+* Changed how the glossary cache is invalidated when glossary entries change: the extension now uses the changes that Semantic MediaWiki reports and purges the cache once the update is committed, so a request that is running at the same time cannot put outdated data back into it ([#11](https://github.com/SemanticMediaWiki/SemanticGlossary/issues/11))
 
 ### 7.0.1
 

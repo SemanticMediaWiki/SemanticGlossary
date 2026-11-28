@@ -80,7 +80,7 @@ class CacheInvalidator {
 	 * the transaction is committed: until then other requests still read the old data and could
 	 * fill the cache with it again.
 	 *
-	 * @since 7.0.2
+	 * @since 7.1.0
 	 *
 	 * @param Store $store
 	 * @param ChangeOp $changeOp

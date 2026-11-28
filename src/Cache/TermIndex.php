@@ -25,7 +25,7 @@ use SMW\Store;
  * @ingroup SemanticGlossary
  *
  * @license GPL-2.0-or-later
- * @since 7.0.2
+ * @since 7.1.0
  */
 class TermIndex {
 

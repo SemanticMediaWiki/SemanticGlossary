@@ -85,7 +85,7 @@ class GlossaryCache {
 	 * everything derived from an earlier generation unreachable at once, and keeps a request that
 	 * started before the change from storing its outdated result where a later request would find it.
 	 *
-	 * @since 7.0.2
+	 * @since 7.1.0
 	 *
 	 * @return string
 	 */
@@ -111,7 +111,7 @@ class GlossaryCache {
 	/**
 	 * Starts a new generation: the terms of the glossary have changed.
 	 *
-	 * @since 7.0.2
+	 * @since 7.1.0
 	 */
 	public function touchTerms(): void {
 		$cache = $this->getCache();
@@ -120,7 +120,7 @@ class GlossaryCache {
 	}
 
 	/**
-	 * @since 7.0.2
+	 * @since 7.1.0
 	 *
 	 * @param string $generation
 	 *
@@ -131,7 +131,7 @@ class GlossaryCache {
 	}
 
 	/**
-	 * @since 7.0.2
+	 * @since 7.1.0
 	 *
 	 * @param string $generation
 	 * @param string $term
