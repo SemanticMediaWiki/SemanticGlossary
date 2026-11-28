@@ -4,7 +4,6 @@
          convertDeprecationsToExceptions="true"
          backupGlobals="false"
          backupStaticAttributes="false"
-         bootstrap="tests/bootstrap.php"
          colors="true"
          convertErrorsToExceptions="true"
          convertNoticesToExceptions="true"
