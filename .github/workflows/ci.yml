@@ -37,8 +37,9 @@ jobs:
             database_image: "mariadb:11.4"
             coverage: true
             experimental: false
-          # Experimental until Lingo supports MediaWiki 1.46: Lingo's shouldParse()
-          # calls Parser::getOutput() before the output is initialized, which throws.
+          # Experimental until a Lingo release supports MediaWiki 1.46: Lingo 3.3.0 fails
+          # during the Semantic MediaWiki setup (Parser::$mOutput is accessed before it is
+          # initialized), Lingo's development branch works.
           - mediawiki_version: '1.46'
             smw_version: dev-master
             lingo_version: dev-master
