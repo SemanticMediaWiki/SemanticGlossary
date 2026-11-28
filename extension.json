@@ -31,7 +31,7 @@
 	},
 	"Hooks": {
 		"SMW::Property::initProperties": "SG\\HookRegistry::onInitProperties",
-		"SMW::Store::BeforeDataUpdateComplete": "SG\\HookRegistry::onBeforeDataUpdateComplete",
+		"SMW::SQLStore::AfterDataUpdateComplete": "SG\\HookRegistry::onAfterDataUpdateComplete",
 		"SMW::SQLStore::AfterDeleteSubjectComplete": "SG\\HookRegistry::onAfterDeleteSubjectComplete",
 		"PageMoveComplete": "SG\\HookRegistry::onPageMoveComplete"
 	},

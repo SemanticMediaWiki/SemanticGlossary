@@ -7,11 +7,11 @@ use MediaWiki\Title\Title;
 use SG\Cache\CacheInvalidator;
 use SG\Cache\GlossaryCache;
 use SG\PropertyRegistrationHelper;
-use SMW\DataItems\Blob;
 use SMW\DataItems\Property;
 use SMW\DataItems\WikiPage;
-use SMW\DataModel\SemanticData;
-use SMW\DataModel\Subobject;
+use SMW\SQLStore\ChangeOp\ChangeOp;
+use SMW\Store;
+use stdClass;
 
 /**
  * @covers \SG\Cache\CacheInvalidator
@@ -29,6 +29,10 @@ use SMW\DataModel\Subobject;
  */
 class CacheInvalidatorTest extends \PHPUnit\Framework\TestCase {
 
+	private const TERM_ID = 1;
+
+	private const OTHER_ID = 99;
+
 	public function testCanConstruct() {
 		CacheInvalidator::clear();
 
@@ -38,82 +42,138 @@ class CacheInvalidatorTest extends \PHPUnit\Framework\TestCase {
 		);
 	}
 
-	public function testInvalidateOnUpdateWithEmptyData() {
-		$store = $this->getMockBuilder( '\SMW\Store' )
-			->disableOriginalConstructor()
-			->getMockForAbstractClass();
-
-		$store->method( 'getPropertyValues' )
-			->willReturn( [] );
-
-		$subject = WikiPage::newFromTitle( Title::newFromText( __METHOD__ ) );
-		$semanticData = new SemanticData( $subject );
-
-		$instance = new CacheInvalidator();
-		$instance->setCache( new GlossaryCache( new HashBagOStuff() ) );
-
-		$this->assertTrue( $instance->invalidateCacheOnStoreUpdate( $store, $semanticData ) );
-	}
-
-	public function testInvalidateOnUpdateWithNullSemanticData() {
-		$store = $this->getMockBuilder( '\SMW\Store' )
-			->disableOriginalConstructor()
-			->getMockForAbstractClass();
-
-		$instance = new CacheInvalidator();
-		$instance->setCache( new GlossaryCache( new HashBagOStuff() ) );
-
-		$this->assertFalse(
-			$instance->invalidateCacheOnStoreUpdate( $store, null )
-		);
-	}
-
-	public function testInvalidateOnUpdateWithDifferentSubobjectData() {
-		$subject = WikiPage::newFromTitle( Title::newFromText( __METHOD__ ) );
-
-		$subobject = new Subobject( $subject->getTitle() );
-		$subobject->setEmptyContainerForId( '_999999' );
-
-		$subobject->getSemanticData()->addPropertyObjectValue(
-			new Property( PropertyRegistrationHelper::SG_TERM ),
-			new Blob( 'Foo' )
-		);
-
-		$subobject->getSemanticData()->addPropertyObjectValue(
-			new Property( PropertyRegistrationHelper::SG_DEFINITION ),
-			new Blob( 'Bar' )
-		);
-
-		$store = $this->getMockBuilder( '\SMW\Store' )
-			->disableOriginalConstructor()
-			->getMockForAbstractClass();
-
-		$store->method( 'getPropertyValues' )
-			->willReturn( [] );
-
-		$semanticData = new SemanticData( $subject );
-		$semanticData->addPropertyObjectValue(
-			$subobject->getProperty(),
-			$subobject->getContainer()
-		);
+	public function testDataUpdateOfAGlossaryPropertyPurgesTheCacheOfTheChangedSubjectOnly() {
+		$changed = WikiPage::newFromText( 'ChangedEntry' );
+		$unchanged = WikiPage::newFromText( 'UnchangedEntry' );
 
 		$glossaryCache = new GlossaryCache( new HashBagOStuff() );
+		$this->presetCache( $glossaryCache, $changed, $unchanged );
 
-		$itemId = $glossaryCache->getKeyForSubject(
-			$subobject->getSemanticData()->getSubject()
+		$store = $this->newStore( [ 10 => $changed, 11 => $unchanged ] );
+		$changeOp = $this->newChangeOp( [
+			'insert' => [ 'smw_di_blob' => [ [ 's_id' => 10, 'p_id' => self::TERM_ID ] ] ],
+			'delete' => [ 'smw_di_blob' => [ [ 's_id' => 11, 'p_id' => self::OTHER_ID ] ] ],
+		] );
+
+		$this->newInvalidator( $glossaryCache )->invalidateCacheOnDataUpdate( $store, $changeOp );
+
+		$this->assertFalse( $glossaryCache->getCache()->get( $glossaryCache->getKeyForSubject( $changed ) ) );
+		$this->assertNotFalse( $glossaryCache->getCache()->get( $glossaryCache->getKeyForSubject( $unchanged ) ) );
+	}
+
+	/**
+	 * @dataProvider glossaryPropertyProvider
+	 */
+	public function testEveryGlossaryPropertyPurgesTheCache( int $propertyId, string $operation ) {
+		$subject = WikiPage::newFromText( 'GlossaryEntry' );
+		$glossaryCache = new GlossaryCache( new HashBagOStuff() );
+		$this->presetCache( $glossaryCache, $subject );
+
+		$changeOp = $this->newChangeOp( [
+			$operation => [ 'smw_di_blob' => [ [ 's_id' => 10, 'p_id' => $propertyId ] ] ],
+		] );
+
+		$this->newInvalidator( $glossaryCache )
+			->invalidateCacheOnDataUpdate( $this->newStore( [ 10 => $subject ] ), $changeOp );
+
+		$this->assertFalse( $glossaryCache->getCache()->get( $glossaryCache->getKeyForSubject( $subject ) ) );
+	}
+
+	public static function glossaryPropertyProvider() {
+		$provider = [];
+
+		foreach ( [ 'term' => 1, 'definition' => 2, 'link' => 3, 'style' => 4 ] as $name => $id ) {
+			$provider["$name inserted"] = [ $id, 'insert' ];
+			$provider["$name deleted"] = [ $id, 'delete' ];
+		}
+
+		return $provider;
+	}
+
+	public function testDataUpdateOfOtherPropertiesLeavesTheCacheAlone() {
+		$subject = WikiPage::newFromText( 'GlossaryEntry' );
+		$glossaryCache = new GlossaryCache( new HashBagOStuff() );
+		$this->presetCache( $glossaryCache, $subject );
+
+		$changeOp = $this->newChangeOp( [
+			'insert' => [ 'smw_di_blob' => [ [ 's_id' => 10, 'p_id' => self::OTHER_ID ] ] ],
+		] );
+
+		$this->assertTrue(
+			$this->newInvalidator( $glossaryCache )
+				->invalidateCacheOnDataUpdate( $this->newStore( [ 10 => $subject ] ), $changeOp )
+		);
+		$this->assertNotFalse( $glossaryCache->getCache()->get( $glossaryCache->getKeyForSubject( $subject ) ) );
+	}
+
+	public function testDataUpdateInATableFixedToAGlossaryPropertyPurgesTheCache() {
+		$subject = WikiPage::newFromText( 'GlossaryEntry' );
+		$glossaryCache = new GlossaryCache( new HashBagOStuff() );
+		$this->presetCache( $glossaryCache, $subject );
+
+		// The rows of a table that is fixed to a property carry no p_id; the property is noted per table
+		$changeOp = $this->newChangeOp( [ 'insert' => [ 'smw_fpt_glossary' => [ [ 's_id' => 10 ] ] ] ] );
+		$changeOp->addFixedPropertyRecord( 'smw_fpt_glossary', [ 'p_id' => self::TERM_ID ] );
+
+		$this->newInvalidator( $glossaryCache )
+			->invalidateCacheOnDataUpdate( $this->newStore( [ 10 => $subject ] ), $changeOp );
+
+		$this->assertFalse( $glossaryCache->getCache()->get( $glossaryCache->getKeyForSubject( $subject ) ) );
+	}
+
+	public function testDataUpdateOfASubobjectPurgesTheCacheOfTheSubobject() {
+		$subobject = new WikiPage( 'GlossaryEntry', NS_MAIN, '', '_abc123' );
+		$glossaryCache = new GlossaryCache( new HashBagOStuff() );
+		$this->presetCache( $glossaryCache, $subobject );
+
+		$changeOp = $this->newChangeOp( [
+			'insert' => [ 'smw_di_blob' => [ [ 's_id' => 12, 'p_id' => self::TERM_ID ] ] ],
+		] );
+
+		$this->newInvalidator( $glossaryCache )
+			->invalidateCacheOnDataUpdate( $this->newStore( [ 12 => $subobject ] ), $changeOp );
+
+		$this->assertFalse( $glossaryCache->getCache()->get( $glossaryCache->getKeyForSubject( $subobject ) ) );
+	}
+
+	public function testDataUpdateWithoutAnyGlossaryDataInTheWikiDoesNothing() {
+		$subject = WikiPage::newFromText( 'GlossaryEntry' );
+		$glossaryCache = new GlossaryCache( new HashBagOStuff() );
+		$this->presetCache( $glossaryCache, $subject );
+
+		// The glossary properties have no id yet
+		$store = $this->newStore( [ 10 => $subject ], [] );
+		$changeOp = $this->newChangeOp( [
+			'insert' => [ 'smw_di_blob' => [ [ 's_id' => 10, 'p_id' => 0 ] ] ],
+		] );
+
+		$this->assertTrue( $this->newInvalidator( $glossaryCache )->invalidateCacheOnDataUpdate( $store, $changeOp ) );
+		$this->assertNotFalse( $glossaryCache->getCache()->get( $glossaryCache->getKeyForSubject( $subject ) ) );
+	}
+
+	public function testTheCacheIsPurgedWhenTheTransactionIsCommitted() {
+		$subject = WikiPage::newFromText( 'GlossaryEntry' );
+		$glossaryCache = new GlossaryCache( new HashBagOStuff() );
+		$this->presetCache( $glossaryCache, $subject );
+
+		$commit = [];
+		$changeOp = $this->newChangeOp( [
+			'insert' => [ 'smw_di_blob' => [ [ 's_id' => 10, 'p_id' => self::TERM_ID ] ] ],
+		] );
+
+		$this->newInvalidator( $glossaryCache )->invalidateCacheOnDataUpdate(
+			$this->newStore( [ 10 => $subject ], null, $commit ),
+			$changeOp
 		);
 
-		$glossaryCache->getCache()->set( $itemId, 'preset.cacheitem' );
+		// Until the commit other requests still read the old data and could cache it again
+		$this->assertNotFalse( $glossaryCache->getCache()->get( $glossaryCache->getKeyForSubject( $subject ) ) );
 
-		$instance = new CacheInvalidator();
-		$instance->setCache( $glossaryCache );
+		foreach ( $commit as $callback ) {
+			$callback();
+		}
 
-		$this->assertTrue( $instance->invalidateCacheOnStoreUpdate( $store, $semanticData ) );
-
-		$this->assertFalse(
-			$glossaryCache->getCache()->get( $itemId ),
-			'Asserts that the preset item has been removed from cache'
-		);
+		$this->assertFalse( $glossaryCache->getCache()->get( $glossaryCache->getKeyForSubject( $subject ) ) );
 	}
 
 	public function testInvalidateOnDeleteWithEmptyData() {
@@ -177,6 +237,73 @@ class CacheInvalidatorTest extends \PHPUnit\Framework\TestCase {
 		$instance->setCache( new GlossaryCache( new HashBagOStuff() ) );
 
 		$this->assertTrue( $instance->invalidateCacheOnPageMove( $title ) );
+	}
+
+	private function newInvalidator( GlossaryCache $glossaryCache ): CacheInvalidator {
+		$instance = new CacheInvalidator();
+		$instance->setCache( $glossaryCache );
+
+		return $instance;
+	}
+
+	private function presetCache( GlossaryCache $glossaryCache, WikiPage ...$subjects ): void {
+		foreach ( $subjects as $subject ) {
+			$glossaryCache->getCache()->set( $glossaryCache->getKeyForSubject( $subject ), 'preset.cacheitem' );
+		}
+	}
+
+	private function newChangeOp( array $diff ): ChangeOp {
+		$changeOp = new ChangeOp( WikiPage::newFromText( 'Subject' ) );
+		$changeOp->addDiffOp( $diff['insert'] ?? [], $diff['delete'] ?? [] );
+
+		return $changeOp;
+	}
+
+	/**
+	 * @param WikiPage[] $pagesById The pages the store knows by their id
+	 * @param int[]|null $propertyIds The ids of the term, definition, link and style property; by default
+	 *  1 to 4. The id of any other property is 0.
+	 * @param callable[]|null &$commitCallbacks Collects the callbacks to run on commit instead of running them
+	 * @return Store
+	 */
+	private function newStore( array $pagesById, ?array $propertyIds = null, ?array &$commitCallbacks = null ): Store {
+		$ids = $propertyIds ?? [
+			PropertyRegistrationHelper::SG_TERM => self::TERM_ID,
+			PropertyRegistrationHelper::SG_DEFINITION => 2,
+			PropertyRegistrationHelper::SG_LINK => 3,
+			PropertyRegistrationHelper::SG_STYLE => 4,
+		];
+
+		$entityIdManager = $this->getMockBuilder( stdClass::class )
+			->addMethods( [ 'getSMWPropertyID', 'getDataItemById' ] )
+			->getMock();
+		$entityIdManager->method( 'getSMWPropertyID' )
+			->willReturnCallback( static fn ( Property $property ) => $ids[ $property->getKey() ] ?? 0 );
+		$entityIdManager->method( 'getDataItemById' )
+			->willReturnCallback( static fn ( $id ) => $pagesById[$id] ?? null );
+
+		$connection = $this->getMockBuilder( stdClass::class )
+			->addMethods( [ 'onTransactionCommitOrIdle' ] )
+			->getMock();
+		$connection->method( 'onTransactionCommitOrIdle' )->willReturnCallback(
+			static function ( callable $callback ) use ( &$commitCallbacks ) {
+				if ( $commitCallbacks === null ) {
+					$callback();
+				} else {
+					$commitCallbacks[] = $callback;
+				}
+			}
+		);
+
+		$store = $this->getMockBuilder( Store::class )
+			->disableOriginalConstructor()
+			->onlyMethods( [ 'getConnection' ] )
+			->addMethods( [ 'getObjectIds' ] )
+			->getMockForAbstractClass();
+		$store->method( 'getObjectIds' )->willReturn( $entityIdManager );
+		$store->method( 'getConnection' )->willReturn( $connection );
+
+		return $store;
 	}
 
 }

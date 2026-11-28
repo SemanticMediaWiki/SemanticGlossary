@@ -35,15 +35,16 @@ class HookRegistry {
 	/**
 	 * Invalidate the glossary cache on store update.
 	 *
-	 * @since 1.0
+	 * @since 7.0.2
 	 *
 	 * @param mixed $store
 	 * @param mixed $semanticData
+	 * @param mixed $changeOp
 	 *
 	 * @return bool
 	 */
-	public static function onBeforeDataUpdateComplete( $store, $semanticData ) {
-		return CacheInvalidator::getInstance()->invalidateCacheOnStoreUpdate( $store, $semanticData );
+	public static function onAfterDataUpdateComplete( $store, $semanticData, $changeOp ) {
+		return CacheInvalidator::getInstance()->invalidateCacheOnDataUpdate( $store, $changeOp );
 	}
 
 	/**

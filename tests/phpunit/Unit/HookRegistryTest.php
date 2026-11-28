@@ -49,7 +49,7 @@ class HookRegistryTest extends \PHPUnit\Framework\TestCase {
 	 */
 	public function cacheInvalidationHandlerProvider() {
 		return [
-			[ 'onBeforeDataUpdateComplete' ],
+			[ 'onAfterDataUpdateComplete' ],
 			[ 'onAfterDeleteSubjectComplete' ],
 			[ 'onPageMoveComplete' ],
 		];
