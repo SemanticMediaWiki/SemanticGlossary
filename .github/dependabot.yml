@@ -1,0 +1,20 @@
+# https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+
+version: 2
+updates:
+  - package-ecosystem: "composer"
+    directory: "/" # Location of package manifests
+    schedule:
+      interval: "daily"
+    ignore:
+      # 49.x and newer require PHP 8.2 or newer, but the minimum supported PHP version is 8.1
+      - dependency-name: "mediawiki/mediawiki-codesniffer"
+        versions: [ ">=49" ]
+      # 2.x requires PHP 8.2 or newer, but the minimum supported PHP version is 8.1
+      - dependency-name: "mediawiki/minus-x"
+        update-types: [ "version-update:semver-major" ]
+
+  - package-ecosystem: "github-actions"
+    directory: "/" # Dependabot scans .github/workflows from the root
+    schedule:
+      interval: "weekly"
