@@ -118,7 +118,6 @@ class MwDBSQLStoreIntegrationTest extends SMWIntegrationTestCase {
 
 	/**
 	 * @covers \SG\Cache\ElementsCacheBuilder::getElements
-	 * @covers \SG\Cache\ElementsCacheBuilder::buildQuery
 	 *
 	 * Tests that glossary terms with spaces can be found when searching for
 	 * a partial match. For example, searching for "Workflow" should find

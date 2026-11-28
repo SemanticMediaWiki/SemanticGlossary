@@ -87,15 +87,19 @@ class CacheInvalidator {
 	 * @return bool
 	 */
 	public function invalidateCacheOnDataUpdate( Store $store, ChangeOp $changeOp ) {
-		$subjects = $this->findSubjectsWithChangedGlossaryData( $store, $changeOp );
+		$changes = $this->findChangedGlossaryData( $store, $changeOp );
 
-		if ( $subjects === [] ) {
+		if ( $changes['subjects'] === [] ) {
 			return true;
 		}
 
-		$store->getConnection( 'mw.db' )->onTransactionCommitOrIdle( function () use ( $subjects ) {
-			foreach ( $subjects as $subject ) {
+		$this->onCommit( $store, function () use ( $changes ) {
+			foreach ( $changes['subjects'] as $subject ) {
 				$this->purgeCache( $subject );
+			}
+
+			if ( $changes['terms'] ) {
+				$this->glossaryCache->touchTerms();
 			}
 
 			LingoParser::purgeCache();
@@ -119,6 +123,9 @@ class CacheInvalidator {
 
 		if ( $purgeLingo ) {
 			LingoParser::purgeCache();
+			$this->onCommit( $store, function () {
+				$this->glossaryCache->touchTerms();
+			} );
 		}
 
 		return true;
@@ -133,6 +140,8 @@ class CacheInvalidator {
 	 */
 	public function invalidateCacheOnPageMove( LinkTarget $title ) {
 		$this->purgeCache( WikiPage::newFromText( $title->getDBkey(), $title->getNamespace() ) );
+		$this->glossaryCache->touchTerms();
+
 		return true;
 	}
 
@@ -160,17 +169,21 @@ class CacheInvalidator {
 	 * @param Store $store
 	 * @param ChangeOp $changeOp
 	 *
-	 * @return WikiPage[]
+	 * @return array{subjects: WikiPage[], terms: bool} The subjects with changed glossary data and
+	 *  whether the changes include terms
 	 */
-	private function findSubjectsWithChangedGlossaryData( Store $store, ChangeOp $changeOp ): array {
+	private function findChangedGlossaryData( Store $store, ChangeOp $changeOp ): array {
+		$none = [ 'subjects' => [], 'terms' => false ];
+
 		if ( !method_exists( $store, 'getObjectIds' ) ) {
-			return [];
+			return $none;
 		}
 
 		$entityIdManager = $store->getObjectIds();
 
 		// A property without an id is not used by any data
 		$propertyIds = [];
+		$termId = 0;
 
 		foreach ( self::GLOSSARY_PROPERTIES as $propertyKey ) {
 			$propertyId = $entityIdManager->getSMWPropertyID( new Property( $propertyKey ) );
@@ -178,22 +191,30 @@ class CacheInvalidator {
 			if ( $propertyId !== 0 ) {
 				$propertyIds[$propertyId] = true;
 			}
+
+			if ( $propertyKey === PropertyRegistrationHelper::SG_TERM ) {
+				$termId = $propertyId;
+			}
 		}
 
 		if ( $propertyIds === [] ) {
-			return [];
+			return $none;
 		}
 
 		$subjectIds = [];
+		$termsChanged = false;
 
 		foreach ( $changeOp->getOrderedDiffByTable() as $diff ) {
 			// The rows of a table that is fixed to a property carry no p_id
-			$isGlossaryTable = isset( $diff['property']['p_id'] ) && isset( $propertyIds[ $diff['property']['p_id'] ] );
+			$tablePropertyId = $diff['property']['p_id'] ?? 0;
 
 			foreach ( [ 'insert', 'delete' ] as $operation ) {
 				foreach ( $diff[$operation] ?? [] as $row ) {
-					if ( isset( $row['s_id'] ) && ( $isGlossaryTable || isset( $propertyIds[ $row['p_id'] ?? 0 ] ) ) ) {
+					$propertyId = $tablePropertyId ?: ( $row['p_id'] ?? 0 );
+
+					if ( isset( $row['s_id'] ) && isset( $propertyIds[$propertyId] ) ) {
 						$subjectIds[ $row['s_id'] ] = true;
+						$termsChanged = $termsChanged || ( $termId !== 0 && $propertyId === $termId );
 					}
 				}
 			}
@@ -209,7 +230,18 @@ class CacheInvalidator {
 			}
 		}
 
-		return $subjects;
+		return [ 'subjects' => $subjects, 'terms' => $termsChanged ];
+	}
+
+	/**
+	 * Runs the callback once the transaction is committed: until then other requests still read the
+	 * old data and could fill the cache with it again.
+	 *
+	 * @param Store $store
+	 * @param callable $callback
+	 */
+	private function onCommit( Store $store, callable $callback ): void {
+		$store->getConnection( 'mw.db' )->onTransactionCommitOrIdle( $callback );
 	}
 
 	/**

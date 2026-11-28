@@ -90,6 +90,110 @@ class CacheInvalidatorTest extends \PHPUnit\Framework\TestCase {
 		return $provider;
 	}
 
+	/**
+	 * @dataProvider provideChangesOfTheTermProperty
+	 */
+	public function testChangeOfATermStartsANewGenerationOfTheTermIndex( array $diff ) {
+		$glossaryCache = new GlossaryCache( new HashBagOStuff() );
+		$generation = $glossaryCache->getGeneration();
+
+		$changeOp = $this->newChangeOp( $diff );
+		$changeOp->addFixedPropertyRecord( 'smw_fpt_glossary', [ 'p_id' => self::TERM_ID ] );
+
+		$this->newInvalidator( $glossaryCache )->invalidateCacheOnDataUpdate(
+			$this->newStore( [ 10 => WikiPage::newFromText( 'GlossaryEntry' ) ] ),
+			$changeOp
+		);
+
+		$this->assertNotSame( $generation, $glossaryCache->getGeneration() );
+	}
+
+	public static function provideChangesOfTheTermProperty() {
+		return [
+			'term inserted' => [ [ 'insert' => [ 'smw_di_blob' => [ [ 's_id' => 10, 'p_id' => self::TERM_ID ] ] ] ] ],
+			'term deleted' => [ [ 'delete' => [ 'smw_di_blob' => [ [ 's_id' => 10, 'p_id' => self::TERM_ID ] ] ] ] ],
+			'term in a fixed table' => [ [ 'insert' => [ 'smw_fpt_glossary' => [ [ 's_id' => 10 ] ] ] ] ],
+		];
+	}
+
+	/**
+	 * @dataProvider provideChangesOfOtherProperties
+	 */
+	public function testChangeOfSomethingElseKeepsTheGenerationOfTheTermIndex( int $propertyId ) {
+		$glossaryCache = new GlossaryCache( new HashBagOStuff() );
+		$generation = $glossaryCache->getGeneration();
+
+		$changeOp = $this->newChangeOp( [
+			'insert' => [ 'smw_di_blob' => [ [ 's_id' => 10, 'p_id' => $propertyId ] ] ],
+		] );
+
+		$this->newInvalidator( $glossaryCache )->invalidateCacheOnDataUpdate(
+			$this->newStore( [ 10 => WikiPage::newFromText( 'GlossaryEntry' ) ] ),
+			$changeOp
+		);
+
+		$this->assertSame( $generation, $glossaryCache->getGeneration() );
+	}
+
+	public static function provideChangesOfOtherProperties() {
+		return [
+			'definition' => [ 2 ],
+			'link' => [ 3 ],
+			'style' => [ 4 ],
+			'another property' => [ self::OTHER_ID ],
+		];
+	}
+
+	public function testTheGenerationOfTheTermIndexChangesWhenTheTransactionIsCommitted() {
+		$glossaryCache = new GlossaryCache( new HashBagOStuff() );
+		$generation = $glossaryCache->getGeneration();
+
+		$commit = [];
+		$changeOp = $this->newChangeOp( [
+			'insert' => [ 'smw_di_blob' => [ [ 's_id' => 10, 'p_id' => self::TERM_ID ] ] ],
+		] );
+
+		$this->newInvalidator( $glossaryCache )->invalidateCacheOnDataUpdate(
+			$this->newStore( [ 10 => WikiPage::newFromText( 'GlossaryEntry' ) ], null, $commit ),
+			$changeOp
+		);
+
+		// Until the commit other requests still read the old terms and could index them again
+		$this->assertSame( $generation, $glossaryCache->getGeneration() );
+
+		foreach ( $commit as $callback ) {
+			$callback();
+		}
+
+		$this->assertNotSame( $generation, $glossaryCache->getGeneration() );
+	}
+
+	public function testDeletingAPageStartsANewGenerationOfTheTermIndex() {
+		$glossaryCache = new GlossaryCache( new HashBagOStuff() );
+		$generation = $glossaryCache->getGeneration();
+
+		$store = $this->getMockBuilder( Store::class )
+			->disableOriginalConstructor()
+			->onlyMethods( [ 'getConnection' ] )
+			->getMockForAbstractClass();
+		$store->method( 'getProperties' )->willReturn( [] );
+		$store->method( 'getConnection' )->willReturn( $this->newCommittingConnection() );
+
+		$this->newInvalidator( $glossaryCache )
+			->invalidateCacheOnPageDelete( $store, WikiPage::newFromText( 'GlossaryEntry' ) );
+
+		$this->assertNotSame( $generation, $glossaryCache->getGeneration() );
+	}
+
+	public function testMovingAPageStartsANewGenerationOfTheTermIndex() {
+		$glossaryCache = new GlossaryCache( new HashBagOStuff() );
+		$generation = $glossaryCache->getGeneration();
+
+		$this->newInvalidator( $glossaryCache )->invalidateCacheOnPageMove( Title::newFromText( 'GlossaryEntry' ) );
+
+		$this->assertNotSame( $generation, $glossaryCache->getGeneration() );
+	}
+
 	public function testDataUpdateOfOtherPropertiesLeavesTheCacheAlone() {
 		$subject = WikiPage::newFromText( 'GlossaryEntry' );
 		$glossaryCache = new GlossaryCache( new HashBagOStuff() );
@@ -181,7 +285,10 @@ class CacheInvalidatorTest extends \PHPUnit\Framework\TestCase {
 
 		$store = $this->getMockBuilder( '\SMW\Store' )
 			->disableOriginalConstructor()
+			->onlyMethods( [ 'getConnection' ] )
 			->getMockForAbstractClass();
+
+		$store->method( 'getConnection' )->willReturn( $this->newCommittingConnection() );
 
 		$store->expects( $this->once() )
 			->method( 'getProperties' )
@@ -201,7 +308,10 @@ class CacheInvalidatorTest extends \PHPUnit\Framework\TestCase {
 
 		$store = $this->getMockBuilder( '\SMW\Store' )
 			->disableOriginalConstructor()
+			->onlyMethods( [ 'getConnection' ] )
 			->getMockForAbstractClass();
+
+		$store->method( 'getConnection' )->willReturn( $this->newCommittingConnection() );
 
 		$store->expects( $this->once() )
 			->method( 'getProperties' )
@@ -237,6 +347,19 @@ class CacheInvalidatorTest extends \PHPUnit\Framework\TestCase {
 		$instance->setCache( new GlossaryCache( new HashBagOStuff() ) );
 
 		$this->assertTrue( $instance->invalidateCacheOnPageMove( $title ) );
+	}
+
+	private function newCommittingConnection(): stdClass {
+		$connection = $this->getMockBuilder( stdClass::class )
+			->addMethods( [ 'onTransactionCommitOrIdle' ] )
+			->getMock();
+		$connection->method( 'onTransactionCommitOrIdle' )->willReturnCallback(
+			static function ( callable $callback ) {
+				$callback();
+			}
+		);
+
+		return $connection;
 	}
 
 	private function newInvalidator( GlossaryCache $glossaryCache ): CacheInvalidator {

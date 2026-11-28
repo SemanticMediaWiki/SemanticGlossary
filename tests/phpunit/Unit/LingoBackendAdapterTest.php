@@ -63,13 +63,13 @@ class LingoBackendAdapterTest extends \PHPUnit\Framework\TestCase {
 		$this->assertNull( $this->lingoBackendAdapter->next() );
 	}
 
-	public function testSetSearchTerms() {
-		$searchTerms = [ 'a', 'ab', 'abc', 'abcd' ];
+	public function testSetSearchTermsKeepsAllTermsEvenVeryShortOnes() {
+		$searchTerms = [ 'a', 'ab', 'abc', 'abcd', 'UK' ];
 
-		// Search terms with a length of 3 or less are ignored
+		// A glossary may define terms of one or two characters, e.g. abbreviations
 		$this->lingoBackendAdapter->setSearchTerms( $searchTerms );
 
-		$this->assertCount( 2, $this->lingoBackendAdapter->getSearchTerms() );
+		$this->assertSame( $searchTerms, $this->lingoBackendAdapter->getSearchTerms() );
 	}
 
 	public function testNextDeliversElementsOfNewSearchTermsAfterAnEarlierRunWasExhausted() {

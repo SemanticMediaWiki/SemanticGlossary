@@ -4,16 +4,10 @@ namespace SG\Cache;
 
 use Lingo\Element;
 use SG\PropertyRegistrationHelper;
-use SMW\DataItems\Blob;
 use SMW\DataItems\Property;
 use SMW\DataItems\WikiPage;
 use SMW\DataValueFactory;
 use SMW\DataValues\DataValue;
-use SMW\Query\DescriptionFactory;
-use SMW\Query\Language\SomeProperty;
-use SMW\Query\Language\ThingDescription;
-use SMW\Query\PrintRequest;
-use SMW\Query\Query;
 use SMW\Store;
 
 /**
@@ -37,6 +31,11 @@ class ElementsCacheBuilder {
 	 * @var GlossaryCache
 	 */
 	private $glossaryCache;
+
+	/**
+	 * @var TermIndex
+	 */
+	private $termIndex;
 
 	/**
 	 * @var Property
@@ -79,11 +78,6 @@ class ElementsCacheBuilder {
 	private $mDvStyle;
 
 	/**
-	 * @var int
-	 */
-	private int $batchSize = 5;
-
-	/**
 	 * @var bool|null
 	 */
 	private ?bool $hasGlossaryTerms = null;
@@ -96,49 +90,51 @@ class ElementsCacheBuilder {
 	public function __construct( Store $store, GlossaryCache $glossaryCache ) {
 		$this->store = $store;
 		$this->glossaryCache = $glossaryCache;
+		$this->termIndex = new TermIndex( $store, $glossaryCache );
 	}
 
 	/**
-	 * Returns the Lingo elements of all glossary entries that match one of the search terms.
+	 * Returns the Lingo elements of the glossary entries whose terms can occur in a text with the
+	 * given words (the search terms Lingo passes).
 	 *
-	 * Every call is a run of its own: neither the query results nor the terms found by an earlier
-	 * call are remembered, so the same search terms deliver the same elements again.
+	 * A term can only occur in the text if its first word is one of the words of the text, which is
+	 * how Lingo finds terms. So the terms of the glossary are read with a single call, the ones
+	 * starting with a word of the text are selected, and only for these the glossary pages are looked
+	 * up. This does not depend on the number of words of the text, on the size of the glossary or on
+	 * the limits of Semantic MediaWiki's query engine.
+	 *
+	 * Every call is a run of its own: neither the terms found by an earlier call nor anything else is
+	 * remembered, so the same search terms deliver the same elements again.
 	 *
 	 * @param array $searchTerms
 	 * @return array
 	 * @since 1.1
 	 */
 	public function getElements( array $searchTerms = [] ) {
-		$ret = [];
-
-		if ( !$this->hasGlossaryTerms() ) {
-			return $ret;
+		if ( $searchTerms === [] || !$this->hasGlossaryTerms() ) {
+			return [];
 		}
 
+		$this->initProperties();
+
+		$ret = [];
 		$registeredTerms = [];
 
-		foreach ( array_chunk( $searchTerms, $this->batchSize ) as $batch ) {
-			$query = $this->buildQuery( $batch );
+		foreach ( $this->getElementsOfPages( $this->termIndex->findSubjects( $searchTerms ) ) as $elements ) {
+			foreach ( $elements as $element ) {
+				// Different pages may define the same term; deliver it only once
+				$id = md5( implode( "\0", [
+					$element[ Element::ELEMENT_TERM ],
+					$element[ Element::ELEMENT_DEFINITION ],
+					$element[ Element::ELEMENT_LINK ]
+				] ) );
 
-			/**
-			 * @var WikiPage $page
-			 */
-			foreach ( $this->store->getQueryResult( $query )->getResults() as $page ) {
-				foreach ( $this->getElementsOfPage( $page ) as $element ) {
-					// Different pages may define the same term; deliver it only once
-					$id = md5( implode( "\0", [
-						$element[ Element::ELEMENT_TERM ],
-						$element[ Element::ELEMENT_DEFINITION ],
-						$element[ Element::ELEMENT_LINK ]
-					] ) );
-
-					if ( isset( $registeredTerms[$id] ) ) {
-						continue;
-					}
-
-					$registeredTerms[$id] = true;
-					$ret[] = $element;
+				if ( isset( $registeredTerms[$id] ) ) {
+					continue;
 				}
+
+				$registeredTerms[$id] = true;
+				$ret[] = $element;
 			}
 		}
 
@@ -146,36 +142,49 @@ class ElementsCacheBuilder {
 	}
 
 	/**
-	 * The elements of a glossary page, from the cache if possible. They are cached under the key of
-	 * the page, which is the key that the cache invalidation deletes, and are cached as they are
-	 * defined by the page, independent of any other page.
+	 * The elements of glossary pages, from the cache if possible. They are cached under the key of
+	 * the page, which is the key the cache invalidation deletes, and are cached as they are defined by
+	 * the page, independent of any other page.
 	 *
-	 * @param WikiPage $page
-	 * @return array
+	 * @param WikiPage[] $pages
+	 * @return array[] The elements of each page, in the order of the pages
 	 */
-	private function getElementsOfPage( WikiPage $page ): array {
-		$cachekey = $this->glossaryCache->getKeyForSubject( $page );
-		$cachedResult = $this->glossaryCache->getCache()->get( $cachekey );
-
-		if ( $cachedResult !== false && $cachedResult !== null ) {
-			wfDebug( "Cache hit: Got glossary entry $cachekey from cache.\n" );
-			return $cachedResult;
+	private function getElementsOfPages( array $pages ): array {
+		if ( $pages === [] ) {
+			return [];
 		}
 
-		wfDebug( "Cache miss: Glossary entry $cachekey not found in cache.\n" );
+		$cache = $this->glossaryCache->getCache();
+		$keys = [];
 
-		$elements = $this->buildElements(
-			$this->getTerms( $page ),
-			$this->getDefinitionValue( $page ),
-			$this->getLinkValue( $page ),
-			$this->getStyleValue( $page ),
-			$page
-		);
+		foreach ( $pages as $i => $page ) {
+			$keys[$i] = $this->glossaryCache->getKeyForSubject( $page );
+		}
 
-		wfDebug( "Cached glossary entry $cachekey.\n" );
-		$this->glossaryCache->getCache()->set( $cachekey, $elements );
+		$cached = $cache->getMulti( array_values( $keys ) );
+		$elementsOfPages = [];
 
-		return $elements;
+		foreach ( $pages as $i => $page ) {
+			$elements = $cached[ $keys[$i] ] ?? false;
+
+			if ( $elements === false || $elements === null ) {
+				wfDebug( "Cache miss: Glossary entry {$keys[$i]} not found in cache.\n" );
+
+				$elements = $this->buildElements(
+					$this->getTerms( $page ),
+					$this->getDefinitionValue( $page ),
+					$this->getLinkValue( $page ),
+					$this->getStyleValue( $page ),
+					$page
+				);
+
+				$cache->set( $keys[$i], $elements );
+			}
+
+			$elementsOfPages[] = $elements;
+		}
+
+		return $elementsOfPages;
 	}
 
 	/**
@@ -225,80 +234,28 @@ class ElementsCacheBuilder {
 	}
 
 	/**
-	 * Build a query to get the glossary elements
-	 *
-	 * @param array $searchTerms
-	 *
-	 * @return Query
+	 * Prepares the data items and data values of the glossary properties
 	 */
-	private function buildQuery( array $searchTerms = [] ) {
-		$dataValueFactory = DataValueFactory::getInstance();
-		$descriptionFactory = new DescriptionFactory();
-
-		// build term data item and data value for later use
-		$this->mDiTerm = new Property( PropertyRegistrationHelper::SG_TERM );
-		$this->mDvTerm = $dataValueFactory->newDataValueByType( '_txt' );
-		$this->mDvTerm->setProperty( $this->mDiTerm );
-
-		$valueDescriptions = [];
-		foreach ( $searchTerms as $searchTerm ) {
-			$valueDescriptions[] = $descriptionFactory->newSomeProperty(
-				$this->mDiTerm,
-				$descriptionFactory->newValueDescription(
-					new Blob( '*' . $searchTerm . '*' ),
-					null,
-					SMW_CMP_LIKE
-				)
-			);
+	private function initProperties(): void {
+		if ( $this->mDiTerm !== null ) {
+			return;
 		}
 
-		$pvTerm = $dataValueFactory->newDataValueByType( '__pro' );
-		$pvTerm->setDataItem( $this->mDiTerm );
-		$prTerm = new PrintRequest( PrintRequest::PRINT_PROP, null, $pvTerm );
+		$dataValueFactory = DataValueFactory::getInstance();
 
-		// build definition data item and data value for later use
-		$this->mDiDefinition = new Property( PropertyRegistrationHelper::SG_DEFINITION );
-		$this->mDvDefinition = $dataValueFactory->newDataValueByType( '_txt' );
-		$this->mDvDefinition->setProperty( $this->mDiDefinition );
+		foreach ( [
+			'Term' => PropertyRegistrationHelper::SG_TERM,
+			'Definition' => PropertyRegistrationHelper::SG_DEFINITION,
+			'Link' => PropertyRegistrationHelper::SG_LINK,
+			'Style' => PropertyRegistrationHelper::SG_STYLE,
+		] as $name => $propertyKey ) {
+			$property = new Property( $propertyKey );
+			$dataValue = $dataValueFactory->newDataValueByType( '_txt' );
+			$dataValue->setProperty( $property );
 
-		$pvDefinition = $dataValueFactory->newDataValueByType( '__pro' );
-		$pvDefinition->setDataItem( $this->mDiDefinition );
-		$prDefinition = new PrintRequest( PrintRequest::PRINT_PROP, null, $pvDefinition );
-
-		// build link data item and data value for later use
-		$this->mDiLink = new Property( PropertyRegistrationHelper::SG_LINK );
-		$this->mDvLink = $dataValueFactory->newDataValueByType( '_txt' );
-		$this->mDvLink->setProperty( $this->mDiLink );
-
-		$pvLink = $dataValueFactory->newDataValueByType( '__pro' );
-		$pvLink->setDataItem( $this->mDiLink );
-		$prLink = new PrintRequest( PrintRequest::PRINT_PROP, null, $pvLink );
-
-		// build style data item and data value for later use
-		$this->mDiStyle = new Property( PropertyRegistrationHelper::SG_STYLE );
-		$this->mDvStyle = $dataValueFactory->newDataValueByType( '_txt' );
-		$this->mDvStyle->setProperty( $this->mDiStyle );
-
-		$pvStyle = $dataValueFactory->newDataValueByType( '__pro' );
-		$pvStyle->setDataItem( $this->mDiStyle );
-		$prStyle = new PrintRequest( PrintRequest::PRINT_PROP, null, $pvStyle );
-
-		// Create query
-		$desc = count( $searchTerms ) === 0
-			? new SomeProperty( new Property( '___glt' ), new ThingDescription() )
-			: $descriptionFactory->newDisjunction( $valueDescriptions );
-		$desc->addPrintRequest( $prTerm );
-		$desc->addPrintRequest( $prDefinition );
-		$desc->addPrintRequest( $prLink );
-		$desc->addPrintRequest( $prStyle );
-
-		$query = new Query( $desc, false, false );
-		$query->sort = true;
-		$query->sortkeys['___glt'] = 'ASC';
-
-		$query->setOption( Query::PROC_CONTEXT, 'SG.ElementsCacheBuilder' );
-
-		return $query;
+			$this->{"mDi$name"} = $property;
+			$this->{"mDv$name"} = $dataValue;
+		}
 	}
 
 	/**

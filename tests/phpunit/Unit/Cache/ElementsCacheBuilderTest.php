@@ -28,215 +28,352 @@ use stdClass;
  * @author Youri van den Bogert <yvdbogert@archixl.nl>
  */
 class ElementsCacheBuilderTest extends TestCase {
-	/**
-	 * @const int
-	 */
-	private const BATCH_SIZE = 5;
 
-	/**
-	 * @var Store
-	 */
-	private $storeMock;
-
-	/**
-	 * @var GlossaryCache
-	 */
-	private $glossaryCache;
-
-	/**
-	 * @var ElementsCacheBuilder
-	 */
-	private $instance;
+	private GlossaryCache $glossaryCache;
 
 	protected function setUp(): void {
 		parent::setUp();
 
-		$this->storeMock = $this->getMockBuilder( Store::class )
-			->disableOriginalConstructor()
-			->getMockForAbstractClass();
-
 		$this->glossaryCache = new GlossaryCache( new HashBagOStuff() );
-		$this->instance = new ElementsCacheBuilder( $this->storeMock, $this->glossaryCache );
 	}
 
 	public function testConstructorCreatesValidInstance() {
 		$this->assertInstanceOf(
 			ElementsCacheBuilder::class,
-			$this->instance
+			$this->newBuilder( [] )
 		);
+	}
+
+	public function testReturnsTheElementsOfAMatchingTerm() {
+		$builder = $this->newBuilder( [
+			$this->entry( 'Quasar', [ 'Quasar' ], 'A bright object', 'https://example.org/q', 'fancy' ),
+			$this->entry( 'Pulsar', [ 'Pulsar' ], 'A spinning star' ),
+		] );
+
+		$results = $builder->getElements( [ 'The', 'Quasar', 'is', 'far' ] );
+
+		$this->assertCount( 1, $results );
+		$this->assertLingoElement( 'Quasar', 'A bright object', 'https://example.org/q', 'fancy', $results[0] );
+	}
+
+	public function testFindsTermsIndependentOfCase() {
+		$builder = $this->newBuilder( [ $this->entry( 'Quasar', [ 'Quasar' ], 'A bright object' ) ] );
+
+		// Lingo decides about the exact match; the selection must never be narrower than that
+		$this->assertCount( 1, $builder->getElements( [ 'quasar' ] ) );
+		$this->assertCount( 1, $builder->getElements( [ 'QUASAR' ] ) );
+	}
+
+	public function testFindsATermWithSeveralWordsByItsFirstWord() {
+		$builder = $this->newBuilder( [ $this->entry( 'Workflow', [ 'Workflow Schema' ], 'A schema' ) ] );
+
+		$results = $builder->getElements( [ 'Workflow' ] );
+
+		$this->assertCount( 1, $results );
+		$this->assertSame( 'Workflow Schema', $results[0][ Element::ELEMENT_TERM ] );
+	}
+
+	public function testDoesNotFindATermWhoseFirstWordIsNotOnThePage() {
+		$builder = $this->newBuilder( [ $this->entry( 'Workflow', [ 'Workflow Schema' ], 'A schema' ) ] );
+
+		$this->assertSame( [], $builder->getElements( [ 'Schema', 'Work', 'flow' ] ) );
 	}
 
 	/**
-	 * @dataProvider provideNullAndEmptyValues
+	 * @dataProvider provideTermsOfAnyKind
 	 */
-	public function testGetElementsReturnsEmptyArrayForNullOrEmptyValues( array $propertyValues ) {
-		$page = $this->createMockWikiPage();
-		$searchTerms = [ 'test_term' ];
+	public function testFindsTermsOfAnyKind( string $term, string $firstWordOnThePage ) {
+		$builder = $this->newBuilder( [ $this->entry( 'Entry', [ $term ], 'A definition' ) ] );
 
-		$this->setupQueryResultMock( $page, 1 );
-		$this->setupPropertyValuesMock( $propertyValues );
+		$results = $builder->getElements( [ $firstWordOnThePage ] );
 
-		$results = $this->instance->getElements( $searchTerms );
+		$this->assertCount( 1, $results );
+		$this->assertSame( $term, $results[0][ Element::ELEMENT_TERM ] );
+	}
+
+	public static function provideTermsOfAnyKind() {
+		return [
+			'one character' => [ 'Q', 'Q' ],
+			'two characters' => [ 'UK', 'UK' ],
+			'with digits' => [ 'Windows 11', 'Windows' ],
+			'with punctuation' => [ 'C++', 'C' ],
+			'starting with a symbol' => [ '(S)', '(' ],
+			'cyrillic' => [ 'Глоссарий', 'Глоссарий' ],
+			'cjk' => [ '用語', '用語' ],
+			'with accents' => [ 'Éclair au café', 'Éclair' ],
+		];
+	}
+
+	public function testTrimsTheTerm() {
+		$builder = $this->newBuilder( [ $this->entry( 'Padded', [ '  Padded term ' ], 'A definition' ) ] );
+
+		$results = $builder->getElements( [ 'Padded' ] );
+
+		$this->assertCount( 1, $results );
+		$this->assertSame( 'Padded term', $results[0][ Element::ELEMENT_TERM ] );
+	}
+
+	public function testIgnoresEmptyTerms() {
+		$builder = $this->newBuilder( [ $this->entry( 'Empty', [ '' ], 'A definition' ) ] );
+
+		$this->assertSame( [], $builder->getElements( [ 'Empty', '' ] ) );
+	}
+
+	public function testReturnsNothingWithoutSearchTermsAndDoesNotAskTheStore() {
+		$counter = $this->newCounter();
+		$builder = $this->newBuilder( [ $this->entry( 'Quasar', [ 'Quasar' ], 'A bright object' ) ], $counter );
+
+		$this->assertSame( [], $builder->getElements( [] ) );
+		$this->assertSame( 0, $counter->allTermsReads );
+	}
+
+	public function testSkipsTheStoreWhenTermPropertyHasNoId() {
+		$store = $this->createStoreWithTermPropertyId( 0 );
+		$store->expects( $this->never() )->method( 'getPropertyValues' );
+		$store->expects( $this->never() )->method( 'getPropertySubjects' );
+
+		$builder = new ElementsCacheBuilder( $store, $this->glossaryCache );
 
 		$this->assertSame(
 			[],
-			$results,
-			'Should return empty array when values are null or empty'
+			$builder->getElements( [ 'Some', 'words' ] ),
+			'Should not query the store when the wiki has no glossary terms'
 		);
+	}
+
+	public function testReadsAllTermsOnceAndLooksUpOnlyTheMatchingOnes() {
+		$entries = [];
+
+		for ( $i = 0; $i < 200; $i++ ) {
+			$entries[] = $this->entry( "Entry$i", [ "Term$i" ], "Definition $i" );
+		}
+
+		$counter = $this->newCounter();
+		$builder = $this->newBuilder( $entries, $counter );
+
+		$searchTerms = [ 'Term7', 'Term42', 'Term199', 'Unknown' ];
+
+		for ( $i = 0; $i < 3000; $i++ ) {
+			$searchTerms[] = "filler$i";
+		}
+
+		$this->assertCount( 3, $builder->getElements( $searchTerms ) );
+		$this->assertSame( 1, $counter->allTermsReads, 'The terms are read with one call, whatever their number' );
+		$this->assertSame( 3, $counter->subjectLookups, 'Only the matching terms need their subjects' );
+	}
+
+	public function testDeliversTheDefinitionsOfAllPagesDefiningTheSameTerm() {
+		$builder = $this->newBuilder( [
+			$this->entry( 'First', [ 'Shared' ], 'The first definition' ),
+			$this->entry( 'Second', [ 'Shared' ], 'The second definition' ),
+		] );
+
+		$definitions = array_map(
+			static fn ( $element ) => $element[ Element::ELEMENT_DEFINITION ],
+			$builder->getElements( [ 'Shared' ] )
+		);
+
+		sort( $definitions );
+
+		$this->assertSame( [ 'The first definition', 'The second definition' ], $definitions );
+	}
+
+	public function testDeliversAnIdenticalDefinitionOnce() {
+		$builder = $this->newBuilder( [
+			$this->entry( 'First', [ 'Shared' ], 'The same definition' ),
+			$this->entry( 'Second', [ 'Shared' ], 'The same definition' ),
+		] );
+
+		$this->assertCount( 1, $builder->getElements( [ 'Shared' ] ) );
+	}
+
+	public function testDeliversAllTermsOfAPage() {
+		$builder = $this->newBuilder( [ $this->entry( 'Entry', [ 'Alpha', 'Beta' ], 'Two terms, one definition' ) ] );
+
+		$terms = array_map(
+			static fn ( $element ) => $element[ Element::ELEMENT_TERM ],
+			$builder->getElements( [ 'Alpha' ] )
+		);
+
+		sort( $terms );
+
+		$this->assertSame( [ 'Alpha', 'Beta' ], $terms, 'The page is found by Alpha and delivers all of its terms' );
+	}
+
+	public function testDeliversTheElementsInTheOrderOfTheirTerms() {
+		$builder = $this->newBuilder( [
+			$this->entry( 'C', [ 'Charlie' ], 'c' ),
+			$this->entry( 'A', [ 'Alpha' ], 'a' ),
+			$this->entry( 'B', [ 'Bravo' ], 'b' ),
+		] );
+
+		$terms = array_map(
+			static fn ( $element ) => $element[ Element::ELEMENT_TERM ],
+			$builder->getElements( [ 'Charlie', 'Bravo', 'Alpha' ] )
+		);
+
+		$this->assertSame( [ 'Alpha', 'Bravo', 'Charlie' ], $terms );
 	}
 
 	public function testElementsAreServedFromTheCacheUnderTheKeyOfTheirSubject() {
-		$page = $this->newPage( 'CachedPage' );
+		$entries = [ $this->entry( 'CachedPage', [ 'Cached' ], 'A definition' ) ];
 
-		$firstRun = $this->newCounter();
-		$first = $this->newBuilderForPages( [ [ $page ] ], $firstRun );
-		$expected = $first->getElements( [ 'cachedpage' ] );
+		$first = $this->newBuilder( $entries );
+		$expected = $first->getElements( [ 'Cached' ] );
 
 		$this->assertCount( 1, $expected );
 		$this->assertNotFalse(
-			$this->glossaryCache->getCache()->get( $this->glossaryCache->getKeyForSubject( $page ) ),
+			$this->glossaryCache->getCache()->get(
+				$this->glossaryCache->getKeyForSubject( $this->newPage( 'CachedPage' ) )
+			),
 			'Elements have to be cached under the key that cache invalidation deletes'
 		);
 
-		// A later request finds the page again and must not have to read its values from the store
-		$secondRun = $this->newCounter();
-		$second = $this->newBuilderForPages( [ [ $page ] ], $secondRun );
+		// A later request must not have to read the values of the page again
+		$counter = $this->newCounter();
+		$second = $this->newBuilder( $entries, $counter );
 
-		$this->assertEquals( $expected, $second->getElements( [ 'cachedpage' ] ) );
-		$this->assertSame( 0, $secondRun->lookups, 'Values of a cached page must not be read again' );
+		$this->assertEquals( $expected, $second->getElements( [ 'Cached' ] ) );
+		$this->assertSame( 0, $counter->valueLookups, 'Values of a cached page must not be read again' );
+	}
+
+	public function testALaterRequestNeedsNothingFromTheStoreOnceTheGlossaryIsCached() {
+		$entries = [
+			$this->entry( 'First', [ 'Alpha' ], 'The first definition' ),
+			$this->entry( 'Second', [ 'Beta' ], 'The second definition' ),
+		];
+
+		$expected = $this->newBuilder( $entries )->getElements( [ 'Alpha', 'Beta' ] );
+
+		$counter = $this->newCounter();
+
+		$this->assertEquals( $expected, $this->newBuilder( $entries, $counter )->getElements( [ 'Alpha', 'Beta' ] ) );
+		$this->assertSame( 0, $counter->allTermsReads );
+		$this->assertSame( 0, $counter->subjectLookups );
+		$this->assertSame( 0, $counter->valueLookups );
 	}
 
 	public function testCacheInvalidationOfASubjectIsEffective() {
-		$page = $this->newPage( 'InvalidatedPage' );
+		$entries = [ $this->entry( 'InvalidatedPage', [ 'Invalidated' ], 'A definition' ) ];
 
-		$this->newBuilderForPages( [ [ $page ] ], $this->newCounter() )->getElements( [ 'invalidatedpage' ] );
+		$this->newBuilder( $entries )->getElements( [ 'Invalidated' ] );
 
-		$this->glossaryCache->getCache()->delete( $this->glossaryCache->getKeyForSubject( $page ) );
+		$this->glossaryCache->getCache()->delete(
+			$this->glossaryCache->getKeyForSubject( $this->newPage( 'InvalidatedPage' ) )
+		);
 
-		$run = $this->newCounter();
-		$this->newBuilderForPages( [ [ $page ] ], $run )->getElements( [ 'invalidatedpage' ] );
+		$counter = $this->newCounter();
+		$this->newBuilder( $entries, $counter )->getElements( [ 'Invalidated' ] );
 
-		$this->assertGreaterThan( 0, $run->lookups, 'After the invalidation the values have to be read again' );
+		$this->assertGreaterThan( 0, $counter->valueLookups, 'After the invalidation values are read again' );
 	}
 
 	public function testRepeatedCallsWithTheSameSearchTermsReturnTheSameElements() {
-		$page = $this->newPage( 'RepeatedPage' );
-		$builder = $this->newBuilderForPages( [ [ $page ], [ $page ] ], $this->newCounter() );
+		$builder = $this->newBuilder( [ $this->entry( 'RepeatedPage', [ 'Repeated' ], 'A definition' ) ] );
 
-		$first = $builder->getElements( [ 'repeatedpage' ] );
-		$second = $builder->getElements( [ 'repeatedpage' ] );
+		$first = $builder->getElements( [ 'Repeated' ] );
+		$second = $builder->getElements( [ 'Repeated' ] );
 
 		$this->assertCount( 1, $first );
 		$this->assertEquals( $first, $second );
 	}
 
-	public function testEveryBatchIsQueriedEvenIfTheJoinedTermsOfTwoBatchesAreEqual() {
-		// Both batches join to "aaabbbcccdddeee"
-		$searchTerms = [ 'aaa', 'bbb', 'ccc', 'ddd', 'eee', 'aaab', 'bbc', 'ccd', 'dde', 'ee' ];
-
-		$counter = $this->newCounter();
-		$this->newBuilderForPages( [], $counter )->getElements( $searchTerms );
-
-		$this->assertSame( 2, $counter->queries );
+	/**
+	 * @param string $dbKey
+	 * @param string[] $terms
+	 * @param string $definition
+	 * @param string|null $link
+	 * @param string|null $style
+	 * @return array
+	 */
+	private function entry(
+		string $dbKey,
+		array $terms,
+		string $definition,
+		?string $link = null,
+		?string $style = null
+	): array {
+		return [
+			'page' => $this->newPage( $dbKey ),
+			PropertyRegistrationHelper::SG_TERM => $terms,
+			PropertyRegistrationHelper::SG_DEFINITION => [ $definition ],
+			PropertyRegistrationHelper::SG_LINK => $link === null ? [] : [ $link ],
+			PropertyRegistrationHelper::SG_STYLE => $style === null ? [] : [ $style ],
+		];
 	}
 
-	public function testElementsOfPagesFoundInDifferentBatchesAreAllReturned() {
-		$builder = $this->newBuilderForPages(
-			[ [ $this->newPage( 'PageA' ) ], [ $this->newPage( 'PageB' ) ] ],
-			$this->newCounter()
-		);
-
-		$results = $builder->getElements( $this->generateSearchTerms( 6 ) );
-
-		$this->assertSame(
-			[ 'PageA', 'PageB' ],
-			array_map( static fn ( $element ) => $element[ Element::ELEMENT_TERM ], $results )
-		);
+	private function newPage( string $dbKey ): WikiPage {
+		return WikiPage::newFromTitle( Title::newFromText( $dbKey ) );
 	}
 
-	public function testAPageFoundInSeveralBatchesIsReturnedOnce() {
-		$page = $this->newPage( 'SeveralBatches' );
-		$builder = $this->newBuilderForPages( [ [ $page ], [ $page ] ], $this->newCounter() );
-
-		$this->assertCount( 1, $builder->getElements( $this->generateSearchTerms( 6 ) ) );
+	private function newCounter(): stdClass {
+		return (object)[ 'allTermsReads' => 0, 'subjectLookups' => 0, 'valueLookups' => 0 ];
 	}
 
 	/**
-	 * Tests if getElements correctly finds terms using SMW_CMP_LIKE (e.g., containing spaces).
+	 * @param array[] $entries Glossary pages as made by entry()
+	 * @param stdClass|null $counter Counts the calls to the store
+	 * @return ElementsCacheBuilder
 	 */
-	public function testGetElementsFindsTermsWithLikeComparison() {
-		$page = $this->createMockWikiPage();
-		$searchTerm = 'term with space';
-		$fullTerm = 'the term with space';
-		$definition = 'Test Definition';
-		$link = 'Test Link';
-		$style = 'Test Style';
+	private function newBuilder( array $entries, ?stdClass $counter = null ): ElementsCacheBuilder {
+		$counter ??= $this->newCounter();
 
-		// Expect 1 call to getQueryResult as we only have one search term (no batching needed)
-		$this->setupQueryResultMock( $page, 1 );
+		$store = $this->getMockBuilder( Store::class )
+			->disableOriginalConstructor()
+			->getMockForAbstractClass();
 
-		// Mock the property values returned for the page
-		$this->setupPropertyValuesMock( [
-			[ new Blob( $fullTerm ) ],
-			[ new Blob( $definition ) ],
-			[ new Blob( $link ) ],
-			[ new Blob( $style ) ]
-		] );
+		$store->method( 'getPropertyValues' )->willReturnCallback(
+			static function ( $subject, $property ) use ( $entries, $counter ) {
+				$key = $property->getKey();
 
-		// Execute the method under test
-		$results = $this->instance->getElements( [ $searchTerm ] );
+				if ( $subject === null ) {
+					// All values of a property, without their subjects
+					$counter->allTermsReads++;
+					$values = [];
 
-		// Assertions
-		$this->assertCount( 1, $results, 'Should return exactly one element' );
-		$this->assertLingoElement(
-			$fullTerm,
-			$definition,
-			$link,
-			$style,
-			$results[0]
+					foreach ( $entries as $entry ) {
+						foreach ( $entry[$key] as $value ) {
+							$values[$value] = new Blob( $value );
+						}
+					}
+
+					return array_values( $values );
+				}
+
+				$counter->valueLookups++;
+
+				foreach ( $entries as $entry ) {
+					if ( $entry['page']->getHash() === $subject->getHash() ) {
+						return array_map( static fn ( $value ) => new Blob( $value ), $entry[$key] );
+					}
+				}
+
+				return [];
+			}
 		);
-	}
 
-	public function testGetElementsReturnsEmptyArrayForEmptySearchTerms() {
-		$results = $this->instance->getElements( [] );
+		$store->method( 'getPropertySubjects' )->willReturnCallback(
+			static function ( $property, $value ) use ( $entries, $counter ) {
+				$counter->subjectLookups++;
+				$subjects = [];
 
-		$this->assertSame(
-			[],
-			$results,
-			'Should not return elements when terms list is empty'
+				foreach ( $entries as $entry ) {
+					// Compare the values as the store holds them
+					$stored = array_map(
+						static fn ( $v ) => ( new Blob( $v ) )->getString(),
+						$entry[ $property->getKey() ]
+					);
+
+					if ( in_array( $value->getString(), $stored, true ) ) {
+						$subjects[] = $entry['page'];
+					}
+				}
+
+				return $subjects;
+			}
 		);
-	}
 
-	public function testGetElementsSkipsQueriesWhenTermPropertyHasNoId() {
-		$store = $this->createStoreWithTermPropertyId( 0 );
-		$store->expects( $this->never() )
-			->method( 'getQueryResult' );
-
-		$instance = new ElementsCacheBuilder( $store, $this->glossaryCache );
-
-		$this->assertSame(
-			[],
-			$instance->getElements( $this->generateSearchTerms( 12 ) ),
-			'Should not query the store when the wiki has no glossary terms'
-		);
-	}
-
-	public function testGetElementsQueriesWhenTermPropertyHasId() {
-		$store = $this->createStoreWithTermPropertyId( 42 );
-
-		$queryResult = $this->getMockBuilder( stdClass::class )
-			->addMethods( [ 'getResults' ] )
-			->getMock();
-		$queryResult->method( 'getResults' )
-			->willReturn( [] );
-
-		// 12 search terms in batches of BATCH_SIZE
-		$store->expects( $this->exactly( (int)ceil( 12 / self::BATCH_SIZE ) ) )
-			->method( 'getQueryResult' )
-			->willReturn( $queryResult );
-
-		$instance = new ElementsCacheBuilder( $store, $this->glossaryCache );
-		$instance->getElements( $this->generateSearchTerms( 12 ) );
+		return new ElementsCacheBuilder( $store, $this->glossaryCache );
 	}
 
 	/**
@@ -264,8 +401,8 @@ class ElementsCacheBuilderTest extends TestCase {
 	/**
 	 * @param string $term
 	 * @param string $definition
-	 * @param string $link
-	 * @param string $style
+	 * @param string|null $link
+	 * @param string|null $style
 	 * @param array $result
 	 */
 	private function assertLingoElement( $term, $definition, $link, $style, array $result ) {
@@ -279,113 +416,4 @@ class ElementsCacheBuilderTest extends TestCase {
 		);
 	}
 
-	/**
-	 * @return array[]
-	 */
-	public function provideNullAndEmptyValues() {
-		return [
-			'all empty arrays' => [ [ [], [], [], [] ] ],
-			'null values' => [ [ [], [ new Blob( null ) ], [], [] ] ],
-			'empty strings' => [ [ [], [], [], [ new Blob( '' ) ] ] ],
-		];
-	}
-
-	/**
-	 * @return WikiPage
-	 */
-	private function createMockWikiPage() {
-		return WikiPage::newFromTitle( Title::newFromText( __METHOD__ ) );
-	}
-
-	/**
-	 * @param WikiPage $page
-	 * @param int $expectedCalls
-	 */
-	private function setupQueryResultMock( WikiPage $page, $expectedCalls ) {
-		$queryResult = $this->getMockBuilder( stdClass::class )
-			->addMethods( [ 'getResults' ] )
-			->getMock();
-
-		$queryResult->expects( $this->exactly( $expectedCalls ) )
-			->method( 'getResults' )
-			->willReturn( [ $page ] );
-
-		$this->storeMock->expects( $this->exactly( $expectedCalls ) )
-			->method( 'getQueryResult' )
-			->willReturn( $queryResult );
-	}
-
-	/**
-	 * @param array $sequence
-	 */
-	private function setupPropertyValuesMock( array $sequence ) {
-		$this->storeMock->expects( $this->exactly( count( $sequence ) ) )
-			->method( 'getPropertyValues' )
-			->willReturnCallback( static function () use ( &$sequence ) {
-				return array_shift( $sequence );
-			} );
-	}
-
-	/**
-	 * @param int $count
-	 * @return array
-	 */
-	private function generateSearchTerms( $count ) {
-		$terms = [];
-		for ( $i = 1; $i <= $count; $i++ ) {
-			$terms[] = "term{$i}";
-		}
-		return $terms;
-	}
-
-	/**
-	 * @param string $dbKey
-	 * @return WikiPage
-	 */
-	private function newPage( string $dbKey ) {
-		return WikiPage::newFromTitle( Title::newFromText( $dbKey ) );
-	}
-
-	private function newCounter(): stdClass {
-		return (object)[ 'queries' => 0, 'lookups' => 0 ];
-	}
-
-	/**
-	 * A store whose n-th query finds the pages of $pagesPerQuery[n]. The glossary values of a page are
-	 * derived from its name: the term is the name, the definition is "Definition of <name>".
-	 *
-	 * @param array $pagesPerQuery
-	 * @param stdClass $counter Counts the queries and the lookups of property values
-	 * @return ElementsCacheBuilder
-	 */
-	private function newBuilderForPages( array $pagesPerQuery, stdClass $counter ): ElementsCacheBuilder {
-		$store = $this->getMockBuilder( Store::class )
-			->disableOriginalConstructor()
-			->getMockForAbstractClass();
-
-		$store->method( 'getQueryResult' )->willReturnCallback(
-			function () use ( $pagesPerQuery, $counter ) {
-				$result = $this->getMockBuilder( stdClass::class )->addMethods( [ 'getResults' ] )->getMock();
-				$result->method( 'getResults' )->willReturn( $pagesPerQuery[ $counter->queries++ ] ?? [] );
-
-				return $result;
-			}
-		);
-
-		$store->method( 'getPropertyValues' )->willReturnCallback(
-			static function ( $subject, $property ) use ( $counter ) {
-				$counter->lookups++;
-				$name = $subject->getDBkey();
-
-				$values = [
-					PropertyRegistrationHelper::SG_TERM => $name,
-					PropertyRegistrationHelper::SG_DEFINITION => "Definition of $name",
-				];
-
-				return isset( $values[ $property->getKey() ] ) ? [ new Blob( $values[ $property->getKey() ] ) ] : [];
-			}
-		);
-
-		return new ElementsCacheBuilder( $store, $this->glossaryCache );
-	}
 }

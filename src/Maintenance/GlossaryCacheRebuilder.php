@@ -179,6 +179,7 @@ class GlossaryCacheRebuilder {
 		$cache = $this->glossaryCache->getCache();
 
 		LingoParser::purgeCache();
+		$this->glossaryCache->touchTerms();
 
 		foreach ( $pages as $page ) {
 			$cache->delete( $this->glossaryCache->getKeyForSubject( $page ) );

@@ -5,6 +5,8 @@ This file contains the RELEASE-NOTES of the Semantic Glossary (a.k.a. SG) extens
 * Fixed the Lingo backend delivering no glossary terms when it was given new search terms after an earlier run
 * Fixed the glossary cache never being read, so the values of every matching glossary entry were looked up again on each request
 * Fixed glossary terms being skipped when the glossary was queried again, and queries of search term batches being skipped when the terms of two batches added up to the same text
+* Greatly sped up finding the glossary terms of a page: instead of one query per few words of the page, the terms of the glossary are read at once and only those starting with a word of the page are looked up, and what is found is kept in the glossary cache until the terms change ([#87](https://github.com/SemanticMediaWiki/SemanticGlossary/issues/87))
+* Fixed glossary terms of one or two characters, e.g. abbreviations, never being found
 * Replaced the comparison of the old and the new data on every update by the changes that Semantic MediaWiki reports after the update, and purge the glossary cache once the update is committed ([#11](https://github.com/SemanticMediaWiki/SemanticGlossary/issues/11))
 
 ### 7.0.1
