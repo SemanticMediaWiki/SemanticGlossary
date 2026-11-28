@@ -23,7 +23,7 @@ jobs:
         include:
           - mediawiki_version: '1.43'
             smw_version: dev-master
-            lingo_version: '3.2.3'
+            lingo_version: '3.2.4'
             php_version: 8.1
             database_type: mysql
             database_image: "mariadb:10.11"
@@ -31,28 +31,22 @@ jobs:
             experimental: false
           - mediawiki_version: '1.43'
             smw_version: dev-master
-            lingo_version: '3.2.3'
+            lingo_version: '3.2.4'
             php_version: 8.1
             database_type: mysql
             database_image: "mariadb:11.4"
             coverage: true
             experimental: false
-          - mediawiki_version: '1.44'
+          # Experimental until Lingo supports MediaWiki 1.46: Lingo's shouldParse()
+          # calls Parser::getOutput() before the output is initialized, which throws.
+          - mediawiki_version: '1.46'
             smw_version: dev-master
-            lingo_version: '3.2.3'
-            php_version: 8.2
-            database_type: mysql
-            database_image: "mariadb:11.8"
-            coverage: false
-            experimental: false
-          - mediawiki_version: '1.45'
-            smw_version: dev-master
-            lingo_version: '3.3.0'
-            php_version: 8.3
+            lingo_version: dev-master
+            php_version: 8.4
             database_type: mysql
             database_image: "mariadb:12.3"
             coverage: false
-            experimental: false
+            experimental: true
 
     env:
       MW_VERSION: ${{ matrix.mediawiki_version }}

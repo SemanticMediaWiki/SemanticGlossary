@@ -18,7 +18,7 @@ DB_IMAGE?="mariadb:11.4"
 
 # extensions
 SMW_VERSION ?=dev-master
-LINGO_VERSION ?= 3.2.3
+LINGO_VERSION ?= 3.2.4
 
 # composer
 # Enables "composer update" inside of extension
