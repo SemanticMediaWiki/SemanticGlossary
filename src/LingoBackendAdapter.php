@@ -76,6 +76,10 @@ class LingoBackendAdapter extends Backend {
 	public function setSearchTerms( array $searchTerms ) {
 		$searchTerms = array_filter( $searchTerms, static fn ( $term ) => strlen( $term ) > 2 );
 		parent::setSearchTerms( $searchTerms );
+
+		// New search terms start a new run; elements of an earlier run must not leak into it
+		$this->elements = [];
+		$this->elementsFetched = false;
 	}
 
 	/**

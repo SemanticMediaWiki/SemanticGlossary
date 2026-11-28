@@ -72,4 +72,21 @@ class LingoBackendAdapterTest extends \PHPUnit\Framework\TestCase {
 		$this->assertCount( 2, $this->lingoBackendAdapter->getSearchTerms() );
 	}
 
+	public function testNextDeliversElementsOfNewSearchTermsAfterAnEarlierRunWasExhausted() {
+		$alpha = [ 'alpha', 'Definition of alpha', null, null ];
+		$beta = [ 'beta', 'Definition of beta', null, null ];
+
+		$this->elementsCacheBuilder->expects( $this->exactly( 2 ) )
+			->method( 'getElements' )
+			->willReturnOnConsecutiveCalls( [ $alpha ], [ $beta ] );
+
+		$this->lingoBackendAdapter->setSearchTerms( [ 'alpha' ] );
+		$this->assertSame( $alpha, $this->lingoBackendAdapter->next() );
+		$this->assertNull( $this->lingoBackendAdapter->next() );
+
+		// Lingo's contract: the search terms apply to the following calls of next()
+		$this->lingoBackendAdapter->setSearchTerms( [ 'beta' ] );
+		$this->assertSame( $beta, $this->lingoBackendAdapter->next() );
+	}
+
 }

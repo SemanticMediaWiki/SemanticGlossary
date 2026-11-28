@@ -1,5 +1,9 @@
 This file contains the RELEASE-NOTES of the Semantic Glossary (a.k.a. SG) extension.
 
+### 7.0.2
+
+* Fixed the Lingo backend delivering no glossary terms when it was given new search terms after an earlier run
+
 ### 7.0.1
 
 Released on October 28, 2026.
