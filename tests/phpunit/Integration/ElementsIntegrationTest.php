@@ -5,6 +5,7 @@ declare( strict_types=1 );
 namespace SG\Tests\Integration;
 
 use HashBagOStuff;
+use MediaWiki\Title\Title;
 use Lingo\Element;
 use SG\Cache\CacheInvalidator;
 use SG\Cache\ElementsCacheBuilder;
@@ -34,7 +35,7 @@ use SMW\Tests\Utils\UtilityFactory;
 class ElementsIntegrationTest extends SMWIntegrationTestCase {
 
 	/**
-	 * @var \SMW\Tests\Utils\Fixtures\SemanticDataFactory
+	 * @var \SMW\Tests\Utils\SemanticDataFactory
 	 */
 	private $semanticDataFactory;
 
@@ -129,7 +130,7 @@ class ElementsIntegrationTest extends SMWIntegrationTestCase {
 	public function testFindsATermDefinedOnASubobject() {
 		$subject = $this->semanticDataFactory->setTitle( 'Elements-Parent' )->newEmptySemanticData();
 
-		$subobject = new Subobject( $subject->getSubject()->getTitle() );
+		$subobject = new Subobject( Title::makeTitle( NS_MAIN, 'Elements-Parent' ) );
 		$subobject->setEmptyContainerForId( '_elementssub' );
 		$subobject->getSemanticData()->addPropertyObjectValue(
 			new Property( PropertyRegistrationHelper::SG_TERM ),
@@ -272,7 +273,7 @@ class ElementsIntegrationTest extends SMWIntegrationTestCase {
 	private function storeEntry( string $title, array $terms, string $definition, $subject = null ) {
 		$semanticData = $subject === null
 			? $this->semanticDataFactory->setTitle( $title . ++$this->entryCount )->newEmptySemanticData()
-			: $this->semanticDataFactory->newEmptySemanticData( $subject );
+			: $this->semanticDataFactory->setSubject( $subject )->newEmptySemanticData();
 
 		foreach ( $terms as $term ) {
 			$semanticData->addPropertyObjectValue(

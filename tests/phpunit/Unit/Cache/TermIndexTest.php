@@ -135,8 +135,11 @@ class TermIndexTest extends TestCase {
 		$counter = $this->newCounter();
 		$index = $this->newIndex( new GlossaryCache( new EmptyBagOStuff() ), [ 'Quasar' => [ 'Entry' ] ], $counter );
 
-		$this->assertCount( 1, $index->findSubjects( [ 'Quasar' ] ) );
-		$this->assertCount( 1, $index->findSubjects( [ 'Quasar' ] ) );
+		$first = $index->findSubjects( [ 'Quasar' ] );
+		$second = $index->findSubjects( [ 'Quasar' ] );
+
+		$this->assertCount( 1, $first );
+		$this->assertCount( 1, $second );
 	}
 
 	public function testFindsNothingWithoutWords() {

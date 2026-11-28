@@ -37,7 +37,7 @@ class MwDBSQLStoreIntegrationTest extends SMWIntegrationTestCase {
 	private $subjectsToBeCleared = [];
 
 	/**
-	 * @var \SMW\Tests\Utils\Fixtures\SemanticDataFactory
+	 * @var \SMW\Tests\Utils\SemanticDataFactory
 	 */
 	private $semanticDataFactory;
 

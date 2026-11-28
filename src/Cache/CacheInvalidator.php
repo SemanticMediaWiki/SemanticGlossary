@@ -8,6 +8,7 @@ use SG\PropertyRegistrationHelper;
 use SMW\DataItems\Property;
 use SMW\DataItems\WikiPage;
 use SMW\SQLStore\ChangeOp\ChangeOp;
+use SMW\SQLStore\SQLStore;
 use SMW\Store;
 
 /**
@@ -30,7 +31,7 @@ class CacheInvalidator {
 	];
 
 	/**
-	 * @var CacheInvalidator
+	 * @var CacheInvalidator|null
 	 */
 	private static $instance = null;
 
@@ -175,7 +176,8 @@ class CacheInvalidator {
 	private function findChangedGlossaryData( Store $store, ChangeOp $changeOp ): array {
 		$none = [ 'subjects' => [], 'terms' => false ];
 
-		if ( !method_exists( $store, 'getObjectIds' ) ) {
+		// Only the SQL store has the ids that the changes refer to
+		if ( !$store instanceof SQLStore ) {
 			return $none;
 		}
 

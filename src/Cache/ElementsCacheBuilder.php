@@ -8,6 +8,7 @@ use SMW\DataItems\Property;
 use SMW\DataItems\WikiPage;
 use SMW\DataValueFactory;
 use SMW\DataValues\DataValue;
+use SMW\SQLStore\SQLStore;
 use SMW\Store;
 
 /**
@@ -224,7 +225,7 @@ class ElementsCacheBuilder {
 		if ( $this->hasGlossaryTerms === null ) {
 			$this->hasGlossaryTerms = true;
 
-			if ( method_exists( $this->store, 'getObjectIds' ) ) {
+			if ( $this->store instanceof SQLStore ) {
 				$termProperty = new Property( PropertyRegistrationHelper::SG_TERM );
 				$this->hasGlossaryTerms = $this->store->getObjectIds()->getSMWPropertyID( $termProperty ) !== 0;
 			}
@@ -270,7 +271,7 @@ class ElementsCacheBuilder {
 
 		$definitions = $this->store->getPropertyValues( $page, $this->mDiDefinition );
 
-		if ( !empty( $definitions ) ) {
+		if ( $definitions !== [] ) {
 			$this->mDvDefinition->setDataItem( $definitions[0] );
 			$definition = trim( $this->mDvDefinition->getShortWikiText() );
 		}
@@ -290,7 +291,7 @@ class ElementsCacheBuilder {
 
 		$links = $this->store->getPropertyValues( $page, $this->mDiLink );
 
-		if ( !empty( $links ) ) {
+		if ( $links !== [] ) {
 			$this->mDvLink->setDataItem( $links[0] );
 			$link = trim( $this->mDvLink->getShortWikiText() );
 		}
@@ -310,7 +311,7 @@ class ElementsCacheBuilder {
 
 		$styles = $this->store->getPropertyValues( $page, $this->mDiStyle );
 
-		if ( !empty( $styles ) ) {
+		if ( $styles !== [] ) {
 			$this->mDvStyle->setDataItem( $styles[0] );
 			$style = trim( $this->mDvStyle->getShortWikiText() );
 		}

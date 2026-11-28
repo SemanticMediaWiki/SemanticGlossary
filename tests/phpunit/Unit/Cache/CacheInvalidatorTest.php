@@ -1,5 +1,8 @@
 <?php
 
+// PHPUnit documents the arguments of with() as arrays, which Phan then holds against every object
+// @phan-file-suppress PhanTypeMismatchArgumentProbablyReal
+
 namespace SG\Tests\Cache;
 
 use HashBagOStuff;
@@ -10,6 +13,7 @@ use SG\PropertyRegistrationHelper;
 use SMW\DataItems\Property;
 use SMW\DataItems\WikiPage;
 use SMW\SQLStore\ChangeOp\ChangeOp;
+use SMW\SQLStore\SQLStore;
 use SMW\Store;
 use stdClass;
 
@@ -418,11 +422,10 @@ class CacheInvalidatorTest extends \PHPUnit\Framework\TestCase {
 			}
 		);
 
-		$store = $this->getMockBuilder( Store::class )
+		$store = $this->getMockBuilder( SQLStore::class )
 			->disableOriginalConstructor()
-			->onlyMethods( [ 'getConnection' ] )
-			->addMethods( [ 'getObjectIds' ] )
-			->getMockForAbstractClass();
+			->onlyMethods( [ 'getConnection', 'getObjectIds' ] )
+			->getMock();
 		$store->method( 'getObjectIds' )->willReturn( $entityIdManager );
 		$store->method( 'getConnection' )->willReturn( $connection );
 

@@ -55,7 +55,7 @@ class GlossaryCacheRebuilder {
 	 * @param Store $store
 	 * @param GlossaryCache $glossaryCache
 	 * @param JobFactory $jobFactory
-	 * @param null $reporter
+	 * @param callable|null $reporter Receives the messages of the run
 	 *
 	 * @return void
 	 */
@@ -151,19 +151,15 @@ class GlossaryCacheRebuilder {
 			new ThingDescription()
 		);
 
-		$countQuery = new Query( $description, false, false );
+		$countQuery = new Query( $description, false );
 		$countQuery->querymode = Query::MODE_COUNT;
 
 		$queryResult = $this->store->getQueryResult( $countQuery );
 		$numberOfPages = $queryResult instanceof QueryResult ? $queryResult->getCountValue() : $queryResult;
 
-		$resultQuery = new Query(
-			$description,
-			false,
-			false
-		);
+		$resultQuery = new Query( $description, false );
 
-		$resultQuery->setUnboundLimit( $numberOfPages, false );
+		$resultQuery->setUnboundLimit( $numberOfPages );
 
 		return $resultQuery;
 	}

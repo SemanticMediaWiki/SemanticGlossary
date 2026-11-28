@@ -42,7 +42,7 @@ class LingoIntegrationTest extends SMWIntegrationTestCase {
 	private $subjectsToBeCleared = [];
 
 	/**
-	 * @var \SMW\Tests\Utils\Fixtures\SemanticDataFactory
+	 * @var \SMW\Tests\Utils\SemanticDataFactory
 	 */
 	private $semanticDataFactory;
 
@@ -174,7 +174,7 @@ class LingoIntegrationTest extends SMWIntegrationTestCase {
 	private function storeGlossaryTerm( string $term, string $definition, $subject = null ) {
 		$semanticData = $subject === null
 			? $this->semanticDataFactory->setTitle( 'Glossary-' . $term )->newEmptySemanticData()
-			: $this->semanticDataFactory->newEmptySemanticData( $subject );
+			: $this->semanticDataFactory->setSubject( $subject )->newEmptySemanticData();
 
 		$semanticData->addPropertyObjectValue(
 			new Property( PropertyRegistrationHelper::SG_TERM ),

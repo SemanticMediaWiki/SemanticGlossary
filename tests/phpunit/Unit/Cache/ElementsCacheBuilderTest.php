@@ -5,12 +5,14 @@ namespace SG\Tests\Cache;
 use HashBagOStuff;
 use Lingo\Element;
 use MediaWiki\Title\Title;
+use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use SG\Cache\ElementsCacheBuilder;
 use SG\Cache\GlossaryCache;
 use SG\PropertyRegistrationHelper;
 use SMW\DataItems\Blob;
 use SMW\DataItems\WikiPage;
+use SMW\SQLStore\SQLStore;
 use SMW\Store;
 use stdClass;
 
@@ -378,7 +380,7 @@ class ElementsCacheBuilderTest extends TestCase {
 
 	/**
 	 * @param int $termPropertyId
-	 * @return Store
+	 * @return Store&MockObject
 	 */
 	private function createStoreWithTermPropertyId( int $termPropertyId ) {
 		$entityIdManager = $this->getMockBuilder( stdClass::class )
@@ -388,10 +390,10 @@ class ElementsCacheBuilderTest extends TestCase {
 			->method( 'getSMWPropertyID' )
 			->willReturn( $termPropertyId );
 
-		$store = $this->getMockBuilder( Store::class )
+		$store = $this->getMockBuilder( SQLStore::class )
 			->disableOriginalConstructor()
-			->addMethods( [ 'getObjectIds' ] )
-			->getMockForAbstractClass();
+			->onlyMethods( [ 'getObjectIds', 'getPropertyValues', 'getPropertySubjects' ] )
+			->getMock();
 		$store->method( 'getObjectIds' )
 			->willReturn( $entityIdManager );
 
