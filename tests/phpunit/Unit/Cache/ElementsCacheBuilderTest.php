@@ -8,6 +8,7 @@ use MediaWiki\Title\Title;
 use PHPUnit\Framework\TestCase;
 use SG\Cache\ElementsCacheBuilder;
 use SG\Cache\GlossaryCache;
+use SG\PropertyRegistrationHelper;
 use SMW\DataItems\Blob;
 use SMW\DataItems\WikiPage;
 use SMW\Store;
@@ -84,23 +85,80 @@ class ElementsCacheBuilderTest extends TestCase {
 		);
 	}
 
-	public function testGetElementsWithCacheBatching() {
-		$page = $this->createMockWikiPage();
-		$searchTerms = $this->generateSearchTerms( 6 );
+	public function testElementsAreServedFromTheCacheUnderTheKeyOfTheirSubject() {
+		$page = $this->newPage( 'CachedPage' );
 
-		$this->setupQueryResultMock( $page, 2 );
-		$this->setupCacheForFirstBatch( $page, $searchTerms );
-		$this->setupPropertyValuesForSecondBatch();
+		$firstRun = $this->newCounter();
+		$first = $this->newBuilderForPages( [ [ $page ] ], $firstRun );
+		$expected = $first->getElements( [ 'cachedpage' ] );
 
-		$results = $this->instance->getElements( $searchTerms );
-
-		$this->assertCount(
-			2,
-			$results,
-			'Should return elements from both cache and store'
+		$this->assertCount( 1, $expected );
+		$this->assertNotFalse(
+			$this->glossaryCache->getCache()->get( $this->glossaryCache->getKeyForSubject( $page ) ),
+			'Elements have to be cached under the key that cache invalidation deletes'
 		);
-		$this->assertLingoElement( 'CachedTerm', 'CachedDefinition', 'CachedLink', 'CachedStyle', $results[0] );
-		$this->assertLingoElement( 'Term2', 'Definition2', 'Link2', 'Style2', $results[1] );
+
+		// A later request finds the page again and must not have to read its values from the store
+		$secondRun = $this->newCounter();
+		$second = $this->newBuilderForPages( [ [ $page ] ], $secondRun );
+
+		$this->assertEquals( $expected, $second->getElements( [ 'cachedpage' ] ) );
+		$this->assertSame( 0, $secondRun->lookups, 'Values of a cached page must not be read again' );
+	}
+
+	public function testCacheInvalidationOfASubjectIsEffective() {
+		$page = $this->newPage( 'InvalidatedPage' );
+
+		$this->newBuilderForPages( [ [ $page ] ], $this->newCounter() )->getElements( [ 'invalidatedpage' ] );
+
+		$this->glossaryCache->getCache()->delete( $this->glossaryCache->getKeyForSubject( $page ) );
+
+		$run = $this->newCounter();
+		$this->newBuilderForPages( [ [ $page ] ], $run )->getElements( [ 'invalidatedpage' ] );
+
+		$this->assertGreaterThan( 0, $run->lookups, 'After the invalidation the values have to be read again' );
+	}
+
+	public function testRepeatedCallsWithTheSameSearchTermsReturnTheSameElements() {
+		$page = $this->newPage( 'RepeatedPage' );
+		$builder = $this->newBuilderForPages( [ [ $page ], [ $page ] ], $this->newCounter() );
+
+		$first = $builder->getElements( [ 'repeatedpage' ] );
+		$second = $builder->getElements( [ 'repeatedpage' ] );
+
+		$this->assertCount( 1, $first );
+		$this->assertEquals( $first, $second );
+	}
+
+	public function testEveryBatchIsQueriedEvenIfTheJoinedTermsOfTwoBatchesAreEqual() {
+		// Both batches join to "aaabbbcccdddeee"
+		$searchTerms = [ 'aaa', 'bbb', 'ccc', 'ddd', 'eee', 'aaab', 'bbc', 'ccd', 'dde', 'ee' ];
+
+		$counter = $this->newCounter();
+		$this->newBuilderForPages( [], $counter )->getElements( $searchTerms );
+
+		$this->assertSame( 2, $counter->queries );
+	}
+
+	public function testElementsOfPagesFoundInDifferentBatchesAreAllReturned() {
+		$builder = $this->newBuilderForPages(
+			[ [ $this->newPage( 'PageA' ) ], [ $this->newPage( 'PageB' ) ] ],
+			$this->newCounter()
+		);
+
+		$results = $builder->getElements( $this->generateSearchTerms( 6 ) );
+
+		$this->assertSame(
+			[ 'PageA', 'PageB' ],
+			array_map( static fn ( $element ) => $element[ Element::ELEMENT_TERM ], $results )
+		);
+	}
+
+	public function testAPageFoundInSeveralBatchesIsReturnedOnce() {
+		$page = $this->newPage( 'SeveralBatches' );
+		$builder = $this->newBuilderForPages( [ [ $page ], [ $page ] ], $this->newCounter() );
+
+		$this->assertCount( 1, $builder->getElements( $this->generateSearchTerms( 6 ) ) );
 	}
 
 	/**
@@ -281,36 +339,53 @@ class ElementsCacheBuilderTest extends TestCase {
 	}
 
 	/**
-	 * @param WikiPage $page
-	 * @param array $searchTerms
+	 * @param string $dbKey
+	 * @return WikiPage
 	 */
-	private function setupCacheForFirstBatch( WikiPage $page, array $searchTerms ) {
-		$firstBatchTerms = array_slice( $searchTerms, 0, self::BATCH_SIZE );
-		$cacheId = substr( md5( implode( '', $firstBatchTerms ) ), 0, 8 );
-		$cacheKey = $this->glossaryCache->getKeyForSubject( $page ) . '_' . $cacheId;
+	private function newPage( string $dbKey ) {
+		return WikiPage::newFromTitle( Title::newFromText( $dbKey ) );
+	}
 
-		$cachedData = [ [
-			Element::ELEMENT_TERM => 'CachedTerm',
-			Element::ELEMENT_DEFINITION => 'CachedDefinition',
-			Element::ELEMENT_LINK => 'CachedLink',
-			Element::ELEMENT_STYLE => 'CachedStyle',
-			Element::ELEMENT_SOURCE => $page
-		] ];
-
-		$this->glossaryCache->getCache()->set( $cacheKey, $cachedData );
+	private function newCounter(): stdClass {
+		return (object)[ 'queries' => 0, 'lookups' => 0 ];
 	}
 
 	/**
-	 * Sets up property values for the second batch of tests
+	 * A store whose n-th query finds the pages of $pagesPerQuery[n]. The glossary values of a page are
+	 * derived from its name: the term is the name, the definition is "Definition of <name>".
+	 *
+	 * @param array $pagesPerQuery
+	 * @param stdClass $counter Counts the queries and the lookups of property values
+	 * @return ElementsCacheBuilder
 	 */
-	private function setupPropertyValuesForSecondBatch() {
-		$sequence = [
-			[ new Blob( 'Term2' ) ],
-			[ new Blob( 'Definition2' ) ],
-			[ new Blob( 'Link2' ) ],
-			[ new Blob( 'Style2' ) ]
-		];
+	private function newBuilderForPages( array $pagesPerQuery, stdClass $counter ): ElementsCacheBuilder {
+		$store = $this->getMockBuilder( Store::class )
+			->disableOriginalConstructor()
+			->getMockForAbstractClass();
 
-		$this->setupPropertyValuesMock( $sequence );
+		$store->method( 'getQueryResult' )->willReturnCallback(
+			function () use ( $pagesPerQuery, $counter ) {
+				$result = $this->getMockBuilder( stdClass::class )->addMethods( [ 'getResults' ] )->getMock();
+				$result->method( 'getResults' )->willReturn( $pagesPerQuery[ $counter->queries++ ] ?? [] );
+
+				return $result;
+			}
+		);
+
+		$store->method( 'getPropertyValues' )->willReturnCallback(
+			static function ( $subject, $property ) use ( $counter ) {
+				$counter->lookups++;
+				$name = $subject->getDBkey();
+
+				$values = [
+					PropertyRegistrationHelper::SG_TERM => $name,
+					PropertyRegistrationHelper::SG_DEFINITION => "Definition of $name",
+				];
+
+				return isset( $values[ $property->getKey() ] ) ? [ new Blob( $values[ $property->getKey() ] ) ] : [];
+			}
+		);
+
+		return new ElementsCacheBuilder( $store, $this->glossaryCache );
 	}
 }

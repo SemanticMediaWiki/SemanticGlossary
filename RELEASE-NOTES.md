@@ -3,6 +3,8 @@ This file contains the RELEASE-NOTES of the Semantic Glossary (a.k.a. SG) extens
 ### 7.0.2
 
 * Fixed the Lingo backend delivering no glossary terms when it was given new search terms after an earlier run
+* Fixed the glossary cache never being read, so the values of every matching glossary entry were looked up again on each request
+* Fixed glossary terms being skipped when the glossary was queried again, and queries of search term batches being skipped when the terms of two batches added up to the same text
 
 ### 7.0.1
 

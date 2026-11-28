@@ -79,16 +79,6 @@ class ElementsCacheBuilder {
 	private $mDvStyle;
 
 	/**
-	 * @var array
-	 */
-	private array $queryResults = [];
-
-	/**
-	 * @var array
-	 */
-	private array $registeredTerms = [];
-
-	/**
 	 * @var int
 	 */
 	private int $batchSize = 5;
@@ -109,6 +99,11 @@ class ElementsCacheBuilder {
 	}
 
 	/**
+	 * Returns the Lingo elements of all glossary entries that match one of the search terms.
+	 *
+	 * Every call is a run of its own: neither the query results nor the terms found by an earlier
+	 * call are remembered, so the same search terms deliver the same elements again.
+	 *
 	 * @param array $searchTerms
 	 * @return array
 	 * @since 1.1
@@ -120,42 +115,29 @@ class ElementsCacheBuilder {
 			return $ret;
 		}
 
-		$batches = array_chunk( $searchTerms, $this->batchSize );
+		$registeredTerms = [];
 
-		foreach ( $batches as $batch ) {
-			$cacheId = substr( md5( implode( '', $batch ) ), 0, 8 );
-
-			if ( !isset( $this->queryResults[$cacheId] ) ) {
-				$query = $this->buildQuery( $batch );
-				$this->queryResults[$cacheId] = $this->store->getQueryResult( $query )->getResults();
-			}
+		foreach ( array_chunk( $searchTerms, $this->batchSize ) as $batch ) {
+			$query = $this->buildQuery( $batch );
 
 			/**
 			 * @var WikiPage $page
 			 */
-			foreach ( $this->queryResults[$cacheId] as $page ) {
-				$cachekey = $this->glossaryCache->getKeyForSubject( $page );
-				$cachedResult = $this->glossaryCache->getCache()->get( "{$cachekey}_{$cacheId}" );
+			foreach ( $this->store->getQueryResult( $query )->getResults() as $page ) {
+				foreach ( $this->getElementsOfPage( $page ) as $element ) {
+					// Different pages may define the same term; deliver it only once
+					$id = md5( implode( "\0", [
+						$element[ Element::ELEMENT_TERM ],
+						$element[ Element::ELEMENT_DEFINITION ],
+						$element[ Element::ELEMENT_LINK ]
+					] ) );
 
-				// Cache hit?
-				if ( $cachedResult !== false && $cachedResult !== null ) {
-					wfDebug( "Cache hit: Got glossary entry $cachekey from cache.\n" );
-					$ret = array_merge( $ret, $cachedResult );
-				} else {
-					wfDebug( "Cache miss: Glossary entry $cachekey not found in cache.\n" );
+					if ( isset( $registeredTerms[$id] ) ) {
+						continue;
+					}
 
-					$elements = $this->buildElements(
-						$this->getTerms( $page ),
-						$this->getDefinitionValue( $page ),
-						$this->getLinkValue( $page ),
-						$this->getStyleValue( $page ),
-						$page
-					);
-
-					wfDebug( "Cached glossary entry $cachekey.\n" );
-					$this->glossaryCache->getCache()->set( $cachekey, $elements );
-
-					$ret = array_merge( $ret, $elements );
+					$registeredTerms[$id] = true;
+					$ret[] = $element;
 				}
 			}
 		}
@@ -164,11 +146,44 @@ class ElementsCacheBuilder {
 	}
 
 	/**
-	 * @param string $terms
-	 * @param string $definition
-	 * @param string $link
-	 * @param string $style
-	 * @param string $page
+	 * The elements of a glossary page, from the cache if possible. They are cached under the key of
+	 * the page, which is the key that the cache invalidation deletes, and are cached as they are
+	 * defined by the page, independent of any other page.
+	 *
+	 * @param WikiPage $page
+	 * @return array
+	 */
+	private function getElementsOfPage( WikiPage $page ): array {
+		$cachekey = $this->glossaryCache->getKeyForSubject( $page );
+		$cachedResult = $this->glossaryCache->getCache()->get( $cachekey );
+
+		if ( $cachedResult !== false && $cachedResult !== null ) {
+			wfDebug( "Cache hit: Got glossary entry $cachekey from cache.\n" );
+			return $cachedResult;
+		}
+
+		wfDebug( "Cache miss: Glossary entry $cachekey not found in cache.\n" );
+
+		$elements = $this->buildElements(
+			$this->getTerms( $page ),
+			$this->getDefinitionValue( $page ),
+			$this->getLinkValue( $page ),
+			$this->getStyleValue( $page ),
+			$page
+		);
+
+		wfDebug( "Cached glossary entry $cachekey.\n" );
+		$this->glossaryCache->getCache()->set( $cachekey, $elements );
+
+		return $elements;
+	}
+
+	/**
+	 * @param string[] $terms
+	 * @param string|null $definition
+	 * @param string|null $link
+	 * @param string|null $style
+	 * @param WikiPage $page
 	 *
 	 * @return array
 	 */
@@ -176,22 +191,13 @@ class ElementsCacheBuilder {
 		$ret = [];
 
 		foreach ( $terms as $term ) {
-			$uuid = substr( md5( $term . $definition . $link ), 0, 8 );
-			if ( in_array( $uuid, $this->registeredTerms ) ) {
-				continue;
-			}
-
-			$tmp_ret = [
+			$ret[] = [
 				Element::ELEMENT_TERM => $term,
 				Element::ELEMENT_DEFINITION => $definition,
 				Element::ELEMENT_LINK => $link,
 				Element::ELEMENT_STYLE => $style,
 				Element::ELEMENT_SOURCE => $page
 			];
-			$ret[] = $tmp_ret;
-
-			// We register the term to avoid duplicates
-			$this->registeredTerms[] = $uuid;
 		}
 
 		return $ret;
