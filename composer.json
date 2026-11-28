@@ -70,8 +70,14 @@
 		"fix": [
 			"@phpcs-fix"
 		],
-		"phpunit": "php ${MW_INSTALL_PATH:-../..}/tests/phpunit/phpunit.php -c phpunit.xml.dist --bootstrap tests/bootstrap.php",
-		"phpunit-coverage": "php ${MW_INSTALL_PATH:-../..}/tests/phpunit/phpunit.php -c phpunit.xml.dist --testdox --coverage-text --coverage-html coverage/php --coverage-clover coverage/php/coverage.xml",
+		"phpunit": [
+			"Composer\\Config::disableProcessTimeout",
+			"cd ${MW_INSTALL_PATH:-../..} && { [ ! -f tests/phpunit/generatePHPUnitConfig.php ] || [ -f phpunit.xml ] || php tests/phpunit/generatePHPUnitConfig.php >/dev/null 2>&1 || printf '%s' '<phpunit><!-- generatePHPUnitConfig unavailable in tarball installs --></phpunit>' > phpunit.xml; } && MEDIAWIKI_HAS_INTEGRATION_TESTS=1 vendor/bin/phpunit -c extensions/SemanticGlossary/phpunit.xml.dist --bootstrap tests/phpunit/bootstrap.php --testdox"
+		],
+		"phpunit-coverage": [
+			"Composer\\Config::disableProcessTimeout",
+			"cd ${MW_INSTALL_PATH:-../..} && { [ ! -f tests/phpunit/generatePHPUnitConfig.php ] || [ -f phpunit.xml ] || php tests/phpunit/generatePHPUnitConfig.php >/dev/null 2>&1 || printf '%s' '<phpunit><!-- generatePHPUnitConfig unavailable in tarball installs --></phpunit>' > phpunit.xml; } && MEDIAWIKI_HAS_INTEGRATION_TESTS=1 vendor/bin/phpunit -c extensions/SemanticGlossary/phpunit.xml.dist --bootstrap tests/phpunit/bootstrap.php --testdox --coverage-text --coverage-html extensions/SemanticGlossary/coverage/php --coverage-clover extensions/SemanticGlossary/coverage/php/coverage.xml"
+		],
 		"post-test-coverage": [
 			"sed -i 's|/var/www/html/extensions/SemanticGlossary/||g' coverage/php/coverage.xml",
 			"find coverage/php -type f -name '*.html' -exec sed -i 's|/var/www/html/extensions/||g' {} +"
