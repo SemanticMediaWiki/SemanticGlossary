@@ -9,6 +9,7 @@ use Lingo\LingoParser;
 use MediaWiki\Content\WikitextContent;
 use MediaWiki\Title\Title;
 use ReflectionProperty;
+use SG\Cache\CacheInvalidator;
 use SG\LingoBackendAdapter;
 use SG\PropertyRegistrationHelper;
 use SG\Setup;
@@ -50,6 +51,13 @@ class LingoIntegrationTest extends SMWIntegrationTestCase {
 	protected function setUp(): void {
 		parent::setUp();
 
+		// Make sure that glossary entries really are cached, otherwise the tests below cannot notice
+		// a cache that is not invalidated
+		$this->setMwGlobals( 'wgexLingoCacheType', 'hash' );
+
+		// The invalidator is a singleton that would keep the cache of an earlier test
+		CacheInvalidator::clear();
+
 		$this->semanticDataFactory = UtilityFactory::getInstance()->newSemanticDataFactory();
 
 		( new PropertyRegistrationHelper( PropertyRegistry::getInstance() ) )->registerProperties();
@@ -64,6 +72,7 @@ class LingoIntegrationTest extends SMWIntegrationTestCase {
 			}
 		} finally {
 			$this->resetLingoTree();
+			CacheInvalidator::clear();
 			parent::tearDown();
 		}
 	}
@@ -92,6 +101,16 @@ class LingoIntegrationTest extends SMWIntegrationTestCase {
 
 		$this->assertStringContainsString( self::TOOLTIP_CLASS, $html );
 		$this->assertStringContainsString( 'A distant and very bright object', $html );
+	}
+
+	/**
+	 * @covers \SG\Cache\ElementsCacheBuilder
+	 */
+	public function testLongDefinitionIsDeliveredCompletely() {
+		$definition = 'Long definition. ' . trim( str_repeat( 'abcdefghij ', 120 ) ) . ' The end.';
+		$this->storeGlossaryTerm( 'LingoItQuasarLong', $definition );
+
+		$this->assertStringContainsString( $definition, $this->render( 'The LingoItQuasarLong is far away.' ) );
 	}
 
 	/**
