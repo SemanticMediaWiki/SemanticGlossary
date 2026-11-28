@@ -6,6 +6,8 @@ updates:
     directory: "/" # Location of package manifests
     schedule:
       interval: "daily"
+    commit-message:
+      prefix: "deps(composer)"
     ignore:
       # 49.x and newer require PHP 8.2 or newer, but the minimum supported PHP version is 8.1
       - dependency-name: "mediawiki/mediawiki-codesniffer"
@@ -18,3 +20,5 @@ updates:
     directory: "/" # Dependabot scans .github/workflows from the root
     schedule:
       interval: "weekly"
+    commit-message:
+      prefix: "deps(actions)"
