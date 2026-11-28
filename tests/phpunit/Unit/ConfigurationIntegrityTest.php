@@ -5,6 +5,7 @@ namespace SG\Tests;
 use SG\Cache\GlossaryCache;
 
 /**
+ * @covers \SG\Cache\GlossaryCache
  * @ingroup Test
  *
  * @group SG
