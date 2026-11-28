@@ -18,7 +18,6 @@ DB_IMAGE?="mariadb:11.4"
 
 # extensions
 SMW_VERSION ?=dev-master
-MM_VERSION ?= 3.1.0
 LINGO_VERSION ?= 3.2.3
 
 # composer

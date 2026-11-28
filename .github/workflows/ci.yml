@@ -3,15 +3,19 @@ name: CI
 on:
   push:
     branches: [ master ]
+    paths-ignore:
+      - '**/*.adoc'
   pull_request:
     branches: [ master ]
+    paths-ignore:
+      - '**/*.adoc'
   workflow_dispatch:
 
 jobs:
 
   test:
 
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     continue-on-error: ${{ matrix.experimental }}
 
     strategy:
@@ -61,24 +65,23 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           submodules: recursive
-
-      - name: Update submodules
-        run: git submodule update --init --remote
 
       - name: Run tests
         run: make ci
         if: matrix.coverage == false
 
       - name: Run tests with coverage
-        run: make ci-coverage
+        run: mkdir -p build/coverage && make ci-coverage
         if: matrix.coverage == true
 
       - name: Upload code coverage
-        uses: codecov/codecov-action@v6
+        uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: coverage/php/coverage.xml
+          slug: SemanticMediaWiki/SemanticGlossary
+          files: build/coverage/php/coverage.xml
+          disable_search: true
         if: matrix.coverage == true
