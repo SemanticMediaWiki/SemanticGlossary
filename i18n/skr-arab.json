@@ -1,0 +1,13 @@
+{
+	"@metadata": {
+		"authors": [
+			"Tauqeerkhansurani"
+		]
+	},
+	"semanticglossary-desc": "[http://semantic-mediawiki.org Semantic MediaWiki] بیک اینڈ نال لغت ایکسٹینشن",
+	"semanticglossary-termdefinedtwice": "ورقے [[$1]] وچ ہک توں ودھ اصطلاح تے/یا ہک توں ودھ تعریف ہے۔ اندراج لغت کیتے دستیاب کائنی ہوسن۔",
+	"semanticglossary-prop-glt": "لغت-اصطلاح",
+	"semanticglossary-prop-gld": "لغت-تعریف",
+	"semanticglossary-prop-gll": "لغت-لنک",
+	"semanticglossary-prop-gls": "لغت-انداز"
+}
